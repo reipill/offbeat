@@ -220,9 +220,10 @@ export async function fetchFromApi(playlistId: string): Promise<FetchedPlaylist>
 }
 
 function stripHtml(s: string): string {
-  const el = document.createElement("div");
-  el.innerHTML = s;
-  return el.textContent ?? "";
+  // DOMParser builds an inert document: no scripts run and no images load, so
+  // event handlers like <img onerror> in a playlist description can't fire.
+  const doc = new DOMParser().parseFromString(s, "text/html");
+  return doc.body.textContent ?? "";
 }
 
 export async function fetchSource(source: Source): Promise<FetchedPlaylist> {
