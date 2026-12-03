@@ -1,0 +1,205 @@
+// The record's spin and hand control, kept outside the record view so a speed set by hand
+// (e.g. a paused free-spin "nightcore/daycore mix") keeps playing after the view is closed.
+//
+// While a song is playing, a touched record eases back to normal speed one second after the
+// last touch. While paused, it keeps spinning at whatever speed it was given until play is
+// pressed, a hand rests on it for a second (record view), or another song starts.
+import { getAudio, scrubTo, setToggleHook } from "./player";
+import { prepareScratch, releaseScratch, Scratcher } from "./scratch";
+import { get, getTrack, useStore } from "./store";
+
+export const DEG_PER_SEC = 200; // 33 1/3 rpm
+
+/** Read by the record view every frame. */
+export const spin = { angle: 0, omega: 0 };
+
+interface Manual {
+  target: number;
+  wasPlaying: boolean;
+  lastInput: number;
+  scratcher: Scratcher | null;
+  dragging: boolean;
+  lastA: number;
+  lastT: number;
+  dragVel: number;
+}
+
+let manual: Manual | null = null;
+let viewOpen = false;
+let raf = 0;
+let last = 0;
+
+export function isManual() {
+  return !!manual;
+}
+
+export function setRecordViewOpen(open: boolean) {
+  viewOpen = open;
+  if (!open && !manual) releaseScratch();
+  ensureLoop();
+}
+
+function ensureLoop() {
+  if (!raf && (viewOpen || manual)) {
+    last = performance.now();
+    raf = requestAnimationFrame(tick);
+  }
+}
+
+function currentTrack() {
+  const { queue, index } = get().player;
+  return getTrack(queue[index]);
+}
+
+function tick(nowMs: number) {
+  raf = 0;
+  const dt = Math.min(0.1, (nowMs - last) / 1000);
+  last = nowMs;
+  const audio = getAudio();
+  const m = manual;
+  if (m) {
+    const dur = audio.duration || 0;
+    if (m.dragging) {
+      if (nowMs - m.lastT > 60) m.dragVel *= Math.pow(0.0005, dt); // a hand holding still stops the record
+      spin.omega = m.dragVel;
+    } else {
+      if (m.wasPlaying && nowMs - m.lastInput > 1000) {
+        spin.omega += (DEG_PER_SEC - spin.omega) * Math.min(1, dt * 2.5);
+        if (Math.abs(spin.omega - DEG_PER_SEC) < 3) spin.omega = DEG_PER_SEC;
+      }
+      spin.angle += spin.omega * dt;
+      m.target = Math.max(0, Math.min(dur - 0.05, m.target + (spin.omega / DEG_PER_SEC) * dt));
+    }
+    const settled = m.wasPlaying && !m.dragging && nowMs - m.lastInput > 1000 && spin.omega === DEG_PER_SEC;
+    const heldStill = !m.wasPlaying && m.dragging && nowMs - m.lastT > 1000; // a hand resting on it resets it
+    const atEnd = dur > 0 && m.target >= dur - 0.06 && spin.omega > 0;
+    if (heldStill) {
+      spin.omega = 0;
+      exitManual("stop");
+    } else if (settled) exitManual("resume");
+    else if (atEnd) exitManual(m.wasPlaying ? "resume" : "stop");
+    else {
+      m.scratcher?.update(m.target, spin.omega / DEG_PER_SEC);
+      if (Math.abs(audio.currentTime - m.target) > 0.04) scrubTo(m.target);
+    }
+  } else {
+    const want = !audio.paused ? DEG_PER_SEC * audio.playbackRate : 0;
+    spin.omega += (want - spin.omega) * Math.min(1, dt * 4);
+    spin.angle += spin.omega * dt;
+  }
+  if (viewOpen || manual) raf = requestAnimationFrame(tick);
+}
+
+function enterManual(): Manual | null {
+  if (manual) return manual;
+  const t = currentTrack();
+  if (!t?.filePath) return null;
+  const audio = getAudio();
+  const now = performance.now();
+  const m: Manual = { target: audio.currentTime, wasPlaying: !audio.paused, lastInput: now, scratcher: null, dragging: false, lastA: 0, lastT: now, dragVel: spin.omega };
+  manual = m;
+  audio.pause();
+  // Play/pause while the record is under hand control.
+  setToggleHook(() => {
+    const cur = manual;
+    if (!cur) return false;
+    if (cur.wasPlaying) {
+      cur.wasPlaying = false; // pause: wind down and stop
+      exitManual("stop");
+    } else {
+      spin.omega = DEG_PER_SEC;
+      exitManual("resume");
+    }
+    return true;
+  });
+  prepareScratch(t).then((b) => {
+    if (b && manual === m) m.scratcher = new Scratcher(b, get().settings.volume);
+  });
+  ensureLoop();
+  return m;
+}
+
+/** resume: fade the regular player back in under the scratch sound. stop: stay paused. abandon: a new song started. */
+function exitManual(how: "resume" | "stop" | "abandon") {
+  const m = manual;
+  if (!m) return;
+  manual = null;
+  setToggleHook(null);
+  const audio = getAudio();
+  if (how === "abandon") {
+    m.scratcher?.stop();
+    return;
+  }
+  scrubTo(m.target);
+  if (how === "resume") {
+    const FADE = 450;
+    audio.volume = m.scratcher ? 0 : get().settings.volume;
+    audio.play().catch(() => {});
+    m.scratcher?.fadeOut(FADE / 1000);
+    if (m.scratcher) {
+      const start = performance.now();
+      const ramp = () => {
+        const k = Math.min(1, (performance.now() - start) / FADE);
+        audio.volume = get().settings.volume * k;
+        if (k < 1) requestAnimationFrame(ramp);
+      };
+      requestAnimationFrame(ramp);
+    }
+  } else {
+    m.scratcher?.fadeOut(0.12);
+  }
+  if (!viewOpen) releaseScratch();
+}
+
+// ------------------------------------------------------------------ input from the record view
+
+export function grab(angleDeg: number) {
+  const m = enterManual();
+  if (!m) return;
+  const now = performance.now();
+  m.dragging = true;
+  m.lastA = angleDeg;
+  m.lastT = now;
+  m.lastInput = now;
+  m.dragVel = 0; // grabbing the record stops it
+}
+
+export function drag(angleDeg: number) {
+  const m = manual;
+  if (!m?.dragging) return;
+  let delta = angleDeg - m.lastA;
+  if (delta > 180) delta -= 360;
+  if (delta < -180) delta += 360;
+  const now = performance.now();
+  const dt = Math.max(1, now - m.lastT) / 1000;
+  m.dragVel = m.dragVel * 0.55 + (delta / dt) * 0.45;
+  m.lastA = angleDeg;
+  m.lastT = now;
+  m.lastInput = now;
+  spin.angle += delta;
+  const dur = getAudio().duration || 0;
+  m.target = Math.max(0, Math.min(dur - 0.05, m.target + delta / DEG_PER_SEC));
+}
+
+export function release() {
+  const m = manual;
+  if (!m?.dragging) return;
+  m.dragging = false;
+  m.lastInput = performance.now();
+  spin.omega = Math.max(-DEG_PER_SEC * 4, Math.min(DEG_PER_SEC * 4, m.dragVel)); // let go: it keeps its momentum
+}
+
+/** Scrolling nudges the speed a little: up speeds it up, down slows it or spins it back. */
+export function nudge(deltaY: number) {
+  const m = enterManual();
+  if (!m) return;
+  spin.omega = Math.max(-DEG_PER_SEC * 4, Math.min(DEG_PER_SEC * 4, spin.omega - deltaY * 0.3));
+  m.lastInput = performance.now();
+}
+
+// A new song (or the queue stopping) ends hand control.
+useStore.subscribe((s, prev) => {
+  const a = s.player.queue[s.player.index];
+  const b = prev.player.queue[prev.player.index];
+  if (a !== b && manual) exitManual("abandon");
+});

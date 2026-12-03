@@ -1,0 +1,160 @@
+// Scratch sound for the record player. The HTML audio player can't play backwards, so while the
+// record is being dragged the sound comes from a decoded copy of the song (and a reversed copy),
+// played through Web Audio at the speed and direction of the hand.
+import { api } from "./api";
+import type { Track } from "./types";
+
+const SR = 44100;
+
+interface Buffers {
+  key: string;
+  fwd: AudioBuffer;
+  rev: AudioBuffer;
+}
+
+let ctx: AudioContext | null = null;
+let buffers: Buffers | null = null;
+let loading: { key: string; p: Promise<Buffers | null> } | null = null;
+
+function audioCtx() {
+  ctx ??= new AudioContext({ sampleRate: SR });
+  return ctx;
+}
+
+/** Decodes the song for scratching (mono, 44.1 kHz, forward and reversed). Kept for one song at a time. */
+export function prepareScratch(t: Track): Promise<Buffers | null> {
+  if (!t.filePath) return Promise.resolve(null);
+  const key = `${t.id}|${t.filePath}`;
+  if (buffers?.key === key) return Promise.resolve(buffers);
+  if (loading?.key === key) return loading.p;
+  const p = (async () => {
+    const bytes = await api.readAudioBytes(t.filePath!);
+    const off = new OfflineAudioContext(1, SR, SR);
+    const dec = await off.decodeAudioData(bytes);
+    const n = dec.length;
+    const fwd = new AudioBuffer({ length: n, numberOfChannels: 1, sampleRate: dec.sampleRate });
+    const rev = new AudioBuffer({ length: n, numberOfChannels: 1, sampleRate: dec.sampleRate });
+    const f = fwd.getChannelData(0);
+    for (let c = 0; c < dec.numberOfChannels; c++) {
+      const d = dec.getChannelData(c);
+      for (let i = 0; i < n; i++) f[i] += d[i] / dec.numberOfChannels;
+    }
+    const r = rev.getChannelData(0);
+    for (let i = 0; i < n; i++) r[i] = f[n - 1 - i];
+    buffers = { key, fwd, rev };
+    return buffers;
+  })().catch(() => null);
+  loading = { key, p };
+  return p;
+}
+
+export function releaseScratch() {
+  buffers = null;
+  loading = null;
+}
+
+/** One scratch gesture. Call update() every frame with the playhead target and hand speed. */
+export class Scratcher {
+  private src: AudioBufferSourceNode | null = null;
+  private gain: GainNode;
+  private dir = 0;
+  private pos = 0;
+  private lastT = 0;
+
+  constructor(private b: Buffers, volume: number) {
+    const c = audioCtx();
+    if (c.state === "suspended") c.resume().catch(() => {});
+    this.gain = c.createGain();
+    this.gain.gain.value = 0;
+    this.gain.connect(c.destination);
+    this.volume = volume;
+    this.lastT = c.currentTime;
+  }
+
+  private volume: number;
+
+  private start(dir: number, at: number) {
+    const c = audioCtx();
+    this.stopSource();
+    const dur = this.b.fwd.duration;
+    const s = c.createBufferSource();
+    s.buffer = dir > 0 ? this.b.fwd : this.b.rev;
+    s.connect(this.gain);
+    const offset = dir > 0 ? at : dur - at;
+    s.start(0, Math.min(Math.max(0, offset), Math.max(0, dur - 0.01)));
+    this.src = s;
+    this.dir = dir;
+    this.pos = at;
+  }
+
+  private stopSource() {
+    try {
+      this.src?.stop();
+    } catch {
+      /* already stopped */
+    }
+    this.src?.disconnect();
+    this.src = null;
+  }
+
+  /** target: where the playhead should be (seconds); rate: hand speed in song-seconds per second (negative = backwards). */
+  update(target: number, rate: number) {
+    const c = audioCtx();
+    const now = c.currentTime;
+    const dt = Math.max(0, now - this.lastT);
+    this.lastT = now;
+    const speed = Math.min(4, Math.abs(rate));
+    const dir = rate > 0.02 ? 1 : rate < -0.02 ? -1 : 0;
+    if (this.src && this.dir) this.pos += this.dir * this.src.playbackRate.value * dt;
+
+    if (dir === 0) {
+      // Held still: silence, like a stopped record.
+      this.gain.gain.setTargetAtTime(0, now, 0.01);
+      if (this.src) this.src.playbackRate.setTargetAtTime(0.0001, now, 0.02);
+      this.pos = target;
+      return;
+    }
+    if (!this.src || dir !== this.dir || Math.abs(this.pos - target) > 0.12) this.start(dir, target);
+    this.src!.playbackRate.setTargetAtTime(Math.max(0.05, speed), now, 0.015);
+    this.gain.gain.setTargetAtTime(this.volume * Math.min(1, 0.35 + speed * 0.65), now, 0.01);
+  }
+
+  /** Fades out at normal speed, so the regular player can fade in underneath. */
+  fadeOut(seconds: number) {
+    const c = audioCtx();
+    const now = c.currentTime;
+    if (this.src) this.src.playbackRate.setTargetAtTime(1, now, 0.02);
+    this.gain.gain.cancelScheduledValues(now);
+    this.gain.gain.setValueAtTime(this.gain.gain.value, now);
+    this.gain.gain.linearRampToValueAtTime(0, now + seconds);
+    const src = this.src;
+    const g = this.gain;
+    this.src = null;
+    window.setTimeout(() => {
+      try {
+        src?.stop();
+      } catch {
+        /* already stopped */
+      }
+      src?.disconnect();
+      g.disconnect();
+    }, seconds * 1000 + 80);
+  }
+
+  stop() {
+    const c = audioCtx();
+    this.gain.gain.setTargetAtTime(0, c.currentTime, 0.01);
+    const src = this.src;
+    const g = this.gain;
+    this.src = null;
+    window.setTimeout(() => {
+      try {
+        src?.stop();
+      } catch {
+        /* already stopped */
+      }
+      src?.disconnect();
+      g.disconnect();
+    }, 80);
+  }
+}

@@ -1,0 +1,313 @@
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { useMemo, useState } from "react";
+import {
+  addToPlaylist,
+  canRemoveEntry,
+  createLocalPlaylist,
+  deleteSongsEverywhere,
+  downloadMissing,
+  confirmRemoveDownloads,
+  isLiked,
+  redownload,
+  toggleLike,
+  removeFromPlaylist,
+  toggleIgnore,
+} from "../actions";
+import { Icon } from "../icons";
+import { effectiveMeta, formatDuration, isSynced } from "../meta";
+import { addToQueue, currentTrackId, playList, toggle } from "../player";
+import { get, navigate, openMenu, set, toast, useStore, type MenuItem } from "../store";
+import { albumKeyOf } from "../albums";
+import type { Playlist, PlaylistEntry, Track } from "../types";
+import { Cover, IconButton } from "./common";
+
+export interface Row {
+  track: Track;
+  entry?: PlaylistEntry;
+}
+
+function StatusCell({ t }: { t: Track }) {
+  switch (t.status) {
+    case "downloaded":
+      if (t.source.origin === "local") {
+        return (
+          <span className="status ok" title="Imported from your computer">
+            <Icon name="import" size={16} />
+          </span>
+        );
+      }
+      return t.error ? (
+        <span className="status warn" title={t.error}>
+          <Icon name="checkCircle" size={16} />
+        </span>
+      ) : (
+        <span className="status ok" title="Downloaded">
+          <Icon name="checkCircle" size={16} />
+        </span>
+      );
+    case "queued":
+      return (
+        <span className="status dim" title="Waiting to download">
+          <Icon name="clock" size={16} />
+          <span>Queued</span>
+        </span>
+      );
+    case "searching":
+    case "downloading":
+    case "tagging":
+      return (
+        <span className="status busy">
+          <Icon name="spinner" size={16} />
+          <span>{t.status === "searching" ? "Matching" : t.status === "tagging" ? "Tagging" : "Downloading"}</span>
+        </span>
+      );
+    case "error":
+      return (
+        <button className="status err" title={`${t.error ?? "Failed"} (click to retry)`} onClick={(e) => (e.stopPropagation(), redownload([t.id]))}>
+          <Icon name="alert" size={16} />
+          <span>Failed</span>
+        </button>
+      );
+    default:
+      return (
+        <button className="status dim" title="Download" onClick={(e) => (e.stopPropagation(), downloadMissing([t.id]))}>
+          <Icon name="downloadCircle" size={16} />
+        </button>
+      );
+  }
+}
+
+export function buildMenu(ids: string[], playlist: Playlist | undefined, contextId: string, allIds: string[]): MenuItem[] {
+  const { library } = get();
+  const single = ids.length === 1 ? library.tracks[ids[0]] : undefined;
+  const others = library.playlists.filter((p) => p.id !== playlist?.id);
+  const items: MenuItem[] = [
+    {
+      label: "Play",
+      icon: "play",
+      disabled: single ? single.status !== "downloaded" : false,
+      onClick: () => playList(contextId, ids.length > 1 ? ids : allIds, ids[0]),
+    },
+    { label: "Add to queue", icon: "queue", onClick: () => addToQueue(ids) },
+    {
+      label: "Add to playlist",
+      icon: "plus",
+      submenu: [
+        { label: "New playlist", icon: "plus", onClick: () => createLocalPlaylist(undefined, ids) },
+        ...(others.length ? [{ separator: true, label: "" }] : []),
+        ...others.map((p) => ({ label: p.name, onClick: () => addToPlaylist(p.id, ids) })),
+      ],
+    },
+  ];
+  const allLiked = ids.every((id) => isLiked(library, id));
+  items.push({
+    label: allLiked ? "Remove from Liked Songs" : "Save to Liked Songs",
+    icon: "heart",
+    onClick: () => toggleLike(ids),
+  });
+  if (single) {
+    items.push({ label: "Edit details", icon: "pencil", onClick: () => set({ dialog: { kind: "edit", trackId: single.id } }) });
+    if (single.source.origin !== "local") {
+      items.push({ label: "Find a different match", icon: "wand", onClick: () => set({ dialog: { kind: "match", trackId: single.id } }) });
+    }
+  }
+  if (playlist && isSynced(playlist)) {
+    const entries = playlist.entries.filter((e) => ids.includes(e.trackId));
+    const allIgnored = entries.length > 0 && entries.every((e) => e.ignored);
+    items.push({
+      label: allIgnored ? "Stop ignoring during sync" : "Ignore during sync",
+      icon: allIgnored ? "unlock" : "lock",
+      onClick: () => entries.filter((e) => e.ignored === allIgnored).forEach((e) => toggleIgnore(playlist.id, e.trackId)),
+    });
+  }
+  items.push({ separator: true, label: "" });
+  const anyLocal = ids.some((id) => library.tracks[id]?.source.origin === "local");
+  if (!anyLocal) {
+    items.push({
+      label: single?.status === "downloaded" ? "Re-download" : "Download",
+      icon: "download",
+      onClick: () => redownload(ids),
+    });
+    if (ids.some((id) => library.tracks[id]?.filePath)) {
+      items.push({ label: "Remove download", icon: "minus", onClick: () => confirmRemoveDownloads(ids) });
+    }
+  }
+  if (single?.filePath) {
+    items.push({
+      label: "Show in folder",
+      icon: "folder",
+      onClick: () => revealItemInDir(single.filePath!).catch((e) => toast(String(e), "error")),
+    });
+  }
+  if (playlist) {
+    const removable = ids.filter((id) => canRemoveEntry(playlist, id));
+    items.push({
+      label: "Remove from this playlist",
+      icon: "minus",
+      disabled: removable.length === 0,
+      hint: removable.length === 0 ? "Synced from Spotify. Remove it there, or ignore it first." : undefined,
+      onClick: () => removeFromPlaylist(playlist.id, removable),
+    });
+  }
+  items.push({ label: "Delete song and file", icon: "trash", danger: true, onClick: () => deleteSongsEverywhere(ids) });
+  return items;
+}
+
+export function TrackTable({ rows, playlist, contextId }: { rows: Row[]; playlist?: Playlist; contextId: string }) {
+  const playingId = useStore((s) => s.player.queue[s.player.index]);
+  const likedIds = useStore((s) => s.library.playlists.find((p) => p.id === "liked")?.entries);
+  const liked = useMemo(() => new Set((likedIds ?? []).map((e) => e.trackId)), [likedIds]);
+  const isPlaying = useStore((s) => s.player.playing);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [anchor, setAnchor] = useState<number | null>(null);
+  const allIds = useMemo(() => rows.map((r) => r.track.id), [rows]);
+  const synced = !!playlist && isSynced(playlist);
+
+  const select = (e: React.MouseEvent, i: number) => {
+    const id = rows[i].track.id;
+    if (e.shiftKey && anchor !== null) {
+      const [a, b] = [Math.min(anchor, i), Math.max(anchor, i)];
+      setSelected(new Set(rows.slice(a, b + 1).map((r) => r.track.id)));
+    } else if (e.ctrlKey || e.metaKey) {
+      const next = new Set(selected);
+      next.has(id) ? next.delete(id) : next.add(id);
+      setSelected(next);
+      setAnchor(i);
+    } else {
+      setSelected(new Set([id]));
+      setAnchor(i);
+    }
+  };
+
+  const play = (id: string) => {
+    const t = get().library.tracks[id];
+    if (t?.status !== "downloaded") {
+      toast("That song isn't downloaded yet.");
+      return;
+    }
+    if (currentTrackId() === id) toggle();
+    else playList(contextId, allIds, id);
+  };
+
+  if (rows.length === 0) {
+    return <div className="table-empty">No songs here yet.</div>;
+  }
+
+  return (
+    <div className="track-table" role="grid">
+      <div className="track-row track-head">
+        <span className="col-num">#</span>
+        <span className="col-title">Title</span>
+        <span className="col-album">Album</span>
+        <span className="col-status">Status</span>
+        <span className="col-dur">
+          <Icon name="clock" size={16} />
+        </span>
+        <span className="col-actions" />
+      </div>
+      {rows.map(({ track: t, entry }, i) => {
+        const m = effectiveMeta(t);
+        const current = playingId === t.id;
+        const sel = selected.has(t.id);
+        return (
+          <div
+            key={t.id}
+            className={`track-row ${sel ? "selected" : ""} ${current ? "current" : ""} ${entry?.ignored ? "ignored" : ""}`}
+            onClick={(e) => select(e, i)}
+            onDoubleClick={() => play(t.id)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              let ids = [...selected];
+              if (!selected.has(t.id)) {
+                ids = [t.id];
+                setSelected(new Set(ids));
+                setAnchor(i);
+              }
+              openMenu(e, buildMenu(ids, playlist, contextId, allIds));
+            }}
+          >
+            <span className="col-num">
+              <span className="num">{current && isPlaying ? <Icon name="volume" size={16} className="accent" /> : i + 1}</span>
+              <button className="row-play" onClick={(e) => (e.stopPropagation(), play(t.id))} aria-label="Play">
+                <Icon name={current && isPlaying ? "pause" : "play"} size={14} />
+              </button>
+            </span>
+            <span className="col-title">
+              <Cover url={m.coverUrl} seed={t.id} size={40} />
+              <span className="title-text">
+                <span className="track-name">
+                  {m.title}
+                  {Object.keys(t.overrides).length > 0 && (
+                    <span className="tag" title="You edited this song's details">
+                      edited
+                    </span>
+                  )}
+                  {synced && entry?.manual && (
+                    <span className="tag" title="Added by you; sync keeps it">
+                      added
+                    </span>
+                  )}
+                </span>
+                <span className="track-artist">
+                  {t.source.explicit && <span className="explicit">E</span>}
+                  {m.artists.join(", ")}
+                </span>
+              </span>
+            </span>
+            <span className="col-album">
+              {m.album && t.status === "downloaded" ? (
+                <button
+                  className="link-text"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const key = albumKeyOf(t);
+                    if (key) navigate({ kind: "album", key });
+                  }}
+                >
+                  {m.album}
+                </button>
+              ) : (
+                m.album
+              )}
+            </span>
+            <span className="col-status">
+              <StatusCell t={t} />
+            </span>
+            <span className="col-dur">{formatDuration(t.source.durationMs)}</span>
+            <span className="col-actions">
+              <button
+                className={`icon-btn heart-btn ${liked.has(t.id) ? "liked" : "hover-only"}`}
+                title={liked.has(t.id) ? "Remove from Liked Songs" : "Save to Liked Songs"}
+                aria-label={liked.has(t.id) ? "Remove from Liked Songs" : "Save to Liked Songs"}
+                onClick={(e) => (e.stopPropagation(), toggleLike([t.id]))}
+              >
+                <Icon name={liked.has(t.id) ? "heart" : "heartOutline"} size={16} />
+              </button>
+              {synced && entry && (
+                <IconButton
+                  icon={entry.ignored ? "lock" : "unlock"}
+                  label={entry.ignored ? "Ignored during sync (click to stop ignoring)" : "Ignore during sync"}
+                  active={entry.ignored}
+                  className={entry.ignored ? "pinned" : "hover-only"}
+                  size={16}
+                  onClick={(e) => (e.stopPropagation(), toggleIgnore(playlist!.id, t.id))}
+                />
+              )}
+              <IconButton
+                icon="more"
+                label="More options"
+                className="hover-only"
+                size={18}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const ids = selected.has(t.id) ? [...selected] : [t.id];
+                  openMenu(e, buildMenu(ids, playlist, contextId, allIds));
+                }}
+              />
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}

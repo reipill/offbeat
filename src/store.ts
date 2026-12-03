@@ -1,0 +1,229 @@
+import { create } from "zustand";
+import { api, type AppPaths } from "./api";
+import type { Library, Recap, Settings, Stats, Track, View } from "./types";
+
+export interface PromptButton {
+  label: string;
+  value: string;
+  variant?: "primary" | "danger" | "plain";
+}
+export interface Prompt {
+  title: string;
+  body: string;
+  details?: string[];
+  buttons: PromptButton[];
+  resolve: (value: string) => void;
+}
+export interface MenuItem {
+  label: string;
+  icon?: string;
+  onClick?: () => void;
+  disabled?: boolean;
+  hint?: string;
+  danger?: boolean;
+  submenu?: MenuItem[];
+  separator?: boolean;
+}
+export interface Toast {
+  id: number;
+  text: string;
+  kind: "info" | "error";
+}
+export type Dialog =
+  | null
+  | { kind: "addPlaylist" }
+  | { kind: "addSong"; playlistId?: string }
+  | { kind: "edit"; trackId: string }
+  | { kind: "match"; trackId: string }
+  | { kind: "editPlaylist"; playlistId: string }
+  | { kind: "exportPlaylist"; playlistId: string }
+  | { kind: "recapReady"; year: number };
+
+export interface PlayerState {
+  queue: string[];
+  index: number;
+  contextId: string | null;
+  playing: boolean;
+  position: number;
+  duration: number;
+  shuffle: boolean;
+  repeat: "off" | "all" | "one";
+}
+
+export interface AppState {
+  ready: boolean;
+  paths: AppPaths | null;
+  library: Library;
+  settings: Settings;
+  auth: { connected: boolean; clientId?: string; displayName?: string; redirectUri: string };
+  view: View;
+  history: View[];
+  syncing: Record<string, boolean>;
+  dialog: Dialog;
+  prompt: Prompt | null;
+  menu: { x: number; y: number; items: MenuItem[] } | null;
+  toasts: Toast[];
+  player: PlayerState;
+  /** Songs that can be played without being in the library (streamed from YouTube). Not saved. */
+  streams: Record<string, Track>;
+  /** The record player page (full-window). */
+  recordOpen: boolean;
+  stats: Stats;
+  recaps: Recap[];
+  /** Recap being shown as stories. */
+  recapOpen: Recap | null;
+}
+
+export const defaultSettings: Settings = {
+  musicDir: "",
+  format: "m4a",
+  quality: "best",
+  saveLyrics: false,
+  lyricsSources: [
+    {
+      id: "lrclib",
+      name: "LRCLIB",
+      enabled: true,
+      builtIn: true,
+      format: "lrclib",
+      url: "https://lrclib.net/api/get?artist_name={artist}&track_name={title}&album_name={album}&duration={durationSec}",
+    },
+    {
+      id: "lrclib-search",
+      name: "LRCLIB search",
+      enabled: true,
+      builtIn: true,
+      format: "lrclib",
+      url: "https://lrclib.net/api/search?artist_name={artist}&track_name={title}",
+    },
+    {
+      id: "lyrics-ovh",
+      name: "lyrics.ovh (plain text)",
+      enabled: false,
+      builtIn: true,
+      format: "json",
+      field: "lyrics",
+      url: "https://api.lyrics.ovh/v1/{artist}/{title}",
+    },
+  ],
+  artistInfo: true,
+  rightPanel: "nowPlaying",
+  concurrency: 2,
+  ytDlpPath: "",
+  ffmpegPath: "",
+  spotifyClientId: "",
+  volume: 0.8,
+  theme: { primary: "#1a0f0a", secondary: "#e8302a", accent: "#ffffff" },
+  cacheDays: 60,
+};
+
+export const useStore = create<AppState>(() => ({
+  ready: false,
+  paths: null,
+  library: { version: 1, tracks: {}, playlists: [] },
+  settings: defaultSettings,
+  auth: { connected: false, redirectUri: "http://127.0.0.1:43821/callback" },
+  view: { kind: "home" },
+  history: [],
+  syncing: {},
+  dialog: null,
+  prompt: null,
+  menu: null,
+  toasts: [],
+  player: { queue: [], index: -1, contextId: null, playing: false, position: 0, duration: 0, shuffle: false, repeat: "off" },
+  streams: {},
+  recordOpen: false,
+  stats: { version: 1, years: {}, recent: [] },
+  recaps: [],
+  recapOpen: null,
+}));
+
+/** A song from the library, or a streamable one (Discover Weekly). */
+export function getTrack(id: string | undefined): Track | undefined {
+  if (!id) return undefined;
+  const s = get();
+  return s.library.tracks[id] ?? s.streams[id];
+}
+
+export function useTrack(id: string | undefined): Track | undefined {
+  return useStore((s) => (id ? s.library.tracks[id] ?? s.streams[id] : undefined));
+}
+
+export function useCurrentTrack(): Track | undefined {
+  return useStore((s) => {
+    const id = s.player.queue[s.player.index];
+    return id ? s.library.tracks[id] ?? s.streams[id] : undefined;
+  });
+}
+
+/** Streamed (not downloaded) songs can't be scratched or analysed. */
+export function isStreamOnly(t: Track | undefined): boolean {
+  return !!t && !t.filePath;
+}
+
+export const get = useStore.getState;
+export const set = useStore.setState;
+
+// ------------------------------------------------------------------ persistence
+
+let saveTimer: number | undefined;
+function scheduleLibrarySave() {
+  window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => {
+    api.saveJson("library", JSON.stringify(get().library)).catch((e) => toast(`Couldn't save library: ${e}`, "error"));
+  }, 400);
+}
+
+export function mutateLibrary(fn: (lib: Library) => Library) {
+  set((s) => ({ library: fn(s.library) }));
+  scheduleLibrarySave();
+}
+
+export function patchTrack(id: string, patch: Partial<Track>) {
+  if (!get().library.tracks[id]) return;
+  mutateLibrary((lib) => ({ ...lib, tracks: { ...lib.tracks, [id]: { ...lib.tracks[id], ...patch } } }));
+}
+
+export function updateSettings(patch: Partial<Settings>) {
+  set((s) => ({ settings: { ...s.settings, ...patch } }));
+  api.saveJson("settings", JSON.stringify(get().settings)).catch((e) => toast(`Couldn't save settings: ${e}`, "error"));
+}
+
+// ------------------------------------------------------------------ UI helpers
+
+let toastId = 0;
+export function toast(text: string, kind: "info" | "error" = "info") {
+  const id = ++toastId;
+  set((s) => ({ toasts: [...s.toasts, { id, text, kind }] }));
+  window.setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), kind === "error" ? 7000 : 3500);
+}
+
+export function ask(p: Omit<Prompt, "resolve">): Promise<string> {
+  return new Promise((resolve) => {
+    set({
+      prompt: {
+        ...p,
+        resolve: (v) => {
+          set({ prompt: null });
+          resolve(v);
+        },
+      },
+    });
+  });
+}
+
+export function navigate(view: View) {
+  set((s) => (JSON.stringify(s.view) === JSON.stringify(view) ? { recordOpen: false } : { view, recordOpen: false, history: [...s.history.slice(-30), s.view] }));
+}
+
+export function goBack() {
+  set((s) => {
+    const history = [...s.history];
+    const prev = history.pop();
+    return prev ? { view: prev, history } : {};
+  });
+}
+
+export function openMenu(e: { clientX: number; clientY: number }, items: MenuItem[]) {
+  set({ menu: { x: e.clientX, y: e.clientY, items } });
+}

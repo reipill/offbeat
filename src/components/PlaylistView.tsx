@@ -1,0 +1,257 @@
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { useMemo, useState } from "react";
+import { downloadMissing, resync, setPlaylistDownload } from "../actions";
+import { Icon } from "../icons";
+import { cleanDescription, effectiveMeta, formatLongDuration, isSynced, plural, sourceUrl, timeAgo } from "../meta";
+import { playList, toggle } from "../player";
+import { openMenu, set, useStore } from "../store";
+import type { Playlist } from "../types";
+import { Cover, IconButton, usePlaylistColor } from "./common";
+import { playlistMenuItems } from "./Sidebar";
+import { TrackTable, type Row } from "./TrackTable";
+
+function matches(r: Row, q: string) {
+  if (!q) return true;
+  const m = effectiveMeta(r.track);
+  return [m.title, m.album, ...m.artists].join(" ").toLowerCase().includes(q.toLowerCase());
+}
+
+export function Header({
+  kind,
+  badge,
+  title,
+  subtitle,
+  description,
+  cover,
+  color,
+  onEdit,
+}: {
+  kind: string;
+  badge?: React.ReactNode;
+  title: string;
+  subtitle: React.ReactNode;
+  description?: string;
+  cover: React.ReactNode;
+  color: string;
+  onEdit?: () => void;
+}) {
+  return (
+    <header className="view-header" style={{ ["--header" as any]: color }}>
+      <div className={`header-cover-wrap ${onEdit ? "editable" : ""}`} onClick={onEdit} title={onEdit ? "Edit details" : undefined}>
+        {cover}
+        {onEdit && (
+          <span className="header-cover-edit">
+            <Icon name="pencil" size={40} />
+            <span>Edit details</span>
+          </span>
+        )}
+      </div>
+      <div className="view-header-text">
+        <span className="view-kind">
+          {kind}
+          {badge}
+        </span>
+        <h1 className={`view-title ${title.length > 28 ? "long" : ""} ${onEdit ? "editable" : ""}`} onClick={onEdit} title={onEdit ? "Edit details" : undefined}>
+          {title}
+        </h1>
+        {description && <p className="view-desc">{description}</p>}
+        <div className="view-meta">{subtitle}</div>
+      </div>
+    </header>
+  );
+}
+
+export function PlayButton({ contextId, ids, onPlay }: { contextId: string; ids: string[]; onPlay?: () => void }) {
+  const player = useStore((s) => s.player);
+  const activeHere = player.contextId === contextId && player.index >= 0;
+  return (
+    <button
+      className="big-play"
+      aria-label={activeHere && player.playing ? "Pause" : "Play"}
+      title={activeHere && player.playing ? "Pause" : "Play"}
+      onClick={() => (activeHere ? toggle() : onPlay ? onPlay() : playList(contextId, ids))}
+    >
+      <Icon name={activeHere && player.playing ? "pause" : "play"} size={24} />
+    </button>
+  );
+}
+
+function ActionBar({ rows, contextId, playlist }: { rows: Row[]; contextId: string; playlist?: Playlist }) {
+  const syncing = useStore((s) => (playlist ? s.syncing[playlist.id] : false));
+  const ids = rows.map((r) => r.track.id);
+  const missing = rows.filter((r) => ["pending", "error"].includes(r.track.status)).length;
+
+  return (
+    <div className="action-bar">
+      <PlayButton contextId={contextId} ids={ids} />
+      {playlist && (
+        <IconButton
+          icon={playlist.download ? "downloaded" : "downloadCircle"}
+          label={playlist.download ? "Stop downloading this playlist" : "Download this playlist"}
+          active={!!playlist.download}
+          size={30}
+          className="download-toggle"
+          onClick={() => setPlaylistDownload(playlist.id, !playlist.download)}
+        />
+      )}
+      {playlist && isSynced(playlist) && (
+        <IconButton
+          icon={syncing ? "spinner" : "sync"}
+          label={syncing ? "Syncing" : `Re-sync (last synced ${timeAgo(playlist.lastSynced)})`}
+          size={26}
+          disabled={syncing}
+          onClick={() => resync(playlist.id)}
+        />
+      )}
+      <IconButton icon="plus" label="Add a song" size={26} onClick={() => set({ dialog: { kind: "addSong", playlistId: playlist?.id } })} />
+      {missing > 0 && (!playlist || playlist.download) && (
+        <button className="btn outline" onClick={() => downloadMissing(ids)}>
+          <Icon name="download" size={18} />
+          <span>Retry {missing} not downloaded</span>
+        </button>
+      )}
+      {playlist && (
+        <IconButton
+          icon="more"
+          label="More options"
+          size={24}
+          onClick={(e) => {
+            const url = sourceUrl(playlist);
+            openMenu(e, [
+              { label: "Edit details", icon: "pencil", onClick: () => set({ dialog: { kind: "editPlaylist", playlistId: playlist.id } }) },
+              ...(url ? [{ label: "Open on Spotify", icon: "external", onClick: () => openUrl(url) }] : []),
+              ...playlistMenuItems(playlist),
+            ]);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+export function Filter({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="table-filter">
+      <Icon name="search" size={16} />
+      <input placeholder="Search in this list" value={value} onChange={(e) => onChange(e.target.value)} />
+      {value && <IconButton icon="close" label="Clear" size={14} onClick={() => onChange("")} />}
+    </div>
+  );
+}
+
+export function PlaylistView({ id }: { id: string }) {
+  const playlist = useStore((s) => s.library.playlists.find((p) => p.id === id));
+  const tracks = useStore((s) => s.library.tracks);
+  const [q, setQ] = useState("");
+  const color = usePlaylistColor(playlist);
+
+  const rows: Row[] = useMemo(
+    () =>
+      playlist
+        ? playlist.entries.flatMap((entry) => (tracks[entry.trackId] ? [{ track: tracks[entry.trackId], entry }] : []))
+        : [],
+    [playlist, tracks],
+  );
+  if (!playlist) return <div className="view-empty">Playlist not found.</div>;
+
+  const total = rows.reduce((a, r) => a + (r.track.source.durationMs || 0), 0);
+  const downloaded = rows.filter((r) => r.track.status === "downloaded").length;
+  const ignored = rows.filter((r) => r.entry?.ignored).length;
+  const shown = rows.filter((r) => matches(r, q));
+  const edit = () => set({ dialog: { kind: "editPlaylist", playlistId: playlist.id } });
+
+  return (
+    <div className="view" style={{ ["--header" as any]: color }}>
+      <Header
+        kind={playlist.source.kind === "link" && playlist.source.entity === "album" ? "Album" : "Playlist"}
+        title={playlist.name}
+        description={cleanDescription(playlist.description)}
+        color={color}
+        onEdit={edit}
+        badge={
+          isSynced(playlist) ? (
+            <span className="synced-badge" title={playlist.source.kind === "api" ? "Synced from your Spotify account" : "Synced from Spotify"}>
+              <Icon name="sync" size={12} />
+            </span>
+          ) : undefined
+        }
+        cover={
+          playlist.source.kind === "liked" && !playlist.coverUrl ? (
+            <div className="cover cover-liked header-cover">
+              <Icon name="heart" size={72} />
+            </div>
+          ) : (
+            <Cover url={playlist.coverUrl} seed={playlist.id} size={208} radius={6} className="header-cover" />
+          )
+        }
+        subtitle={
+          <>
+            {playlist.owner && <strong>{playlist.owner}</strong>}
+            <span>
+              {plural(rows.length, "song")}, {formatLongDuration(total)}
+            </span>
+            <span>{downloaded} downloaded</span>
+            {ignored > 0 && <span>{ignored} ignored</span>}
+            {isSynced(playlist) && <span>Synced {timeAgo(playlist.lastSynced)}</span>}
+          </>
+        }
+      />
+      <div className="view-body">
+        <ActionBar rows={rows} contextId={playlist.id} playlist={playlist} />
+        {playlist.lastSyncWarning && (
+          <div className="banner">
+            <Icon name="alert" size={16} />
+            <span>{playlist.lastSyncWarning}</span>
+          </div>
+        )}
+        <Filter value={q} onChange={setQ} />
+        <TrackTable rows={shown} playlist={playlist} contextId={playlist.id} />
+      </div>
+    </div>
+  );
+}
+
+export function AllSongsView() {
+  const tracks = useStore((s) => s.library.tracks);
+  const playlists = useStore((s) => s.library.playlists);
+  const [q, setQ] = useState("");
+  const rows: Row[] = useMemo(
+    () =>
+      Object.values(tracks)
+        .sort((a, b) => effectiveMeta(a).title.localeCompare(effectiveMeta(b).title))
+        .map((track) => ({ track })),
+    [tracks],
+  );
+  const inPlaylist = new Set(playlists.flatMap((p) => p.entries.map((e) => e.trackId)));
+  const loose = rows.filter((r) => !inPlaylist.has(r.track.id)).length;
+  const total = rows.reduce((a, r) => a + (r.track.source.durationMs || 0), 0);
+  const shown = rows.filter((r) => matches(r, q));
+
+  return (
+    <div className="view" style={{ ["--header" as any]: "#2d4a6b" }}>
+      <Header
+        kind="Library"
+        title="All Songs"
+        color="#2d4a6b"
+        cover={
+          <div className="cover cover-all header-cover">
+            <Icon name="songs" size={72} />
+          </div>
+        }
+        subtitle={
+          <>
+            <span>
+              {plural(rows.length, "song")}, {formatLongDuration(total)}
+            </span>
+            {loose > 0 && <span>{loose} not in any playlist</span>}
+          </>
+        }
+      />
+      <div className="view-body">
+        <ActionBar rows={rows} contextId="all" />
+        <Filter value={q} onChange={setQ} />
+        <TrackTable rows={shown} contextId="all" />
+      </div>
+    </div>
+  );
+}

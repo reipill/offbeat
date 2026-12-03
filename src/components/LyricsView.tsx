@@ -1,0 +1,141 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { errText } from "../api";
+import { Icon } from "../icons";
+import { getLyrics, saveLyricsFile } from "../lyrics";
+import { effectiveMeta, hueOf } from "../meta";
+import { seek } from "../player";
+import { navigate, useStore, useTrack } from "../store";
+import type { Lyrics, Track } from "../types";
+
+export function useLyrics(track: Track | undefined) {
+  const [state, setState] = useState<{ id?: string; lyrics?: Lyrics | null; loading: boolean; error?: string }>({ loading: false });
+  const load = (refresh = false) => {
+    if (!track) return;
+    setState({ id: track.id, loading: true });
+    getLyrics(track, refresh)
+      .then((lyrics) => setState({ id: track.id, lyrics, loading: false }))
+      .catch((e) => setState({ id: track.id, loading: false, error: errText(e) }));
+  };
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [track?.id]);
+  const current = state.id === track?.id ? state : { loading: !!track };
+  return { ...current, reload: () => load(true) };
+}
+
+export function activeLine(lyrics: Lyrics | null | undefined, position: number): number {
+  const lines = lyrics?.synced;
+  if (!lines) return -1;
+  let idx = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].time <= position + 0.25) idx = i;
+    else break;
+  }
+  return idx;
+}
+
+export function LyricsView() {
+  const trackId = useStore((s) => s.player.queue[s.player.index]);
+  const track = useTrack(trackId);
+  const position = useStore((s) => s.player.position);
+  const { lyrics, loading, error, reload } = useLyrics(track);
+  const current = activeLine(lyrics, position);
+  const lineRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const [userScrolled, setUserScrolled] = useState(false);
+  const hue = useMemo(() => (track ? hueOf(track.id) : 200), [track]);
+
+  useEffect(() => {
+    if (userScrolled || current < 0) return;
+    lineRefs.current[current]?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [current, userScrolled]);
+  useEffect(() => {
+    if (!userScrolled) return;
+    const t = window.setTimeout(() => setUserScrolled(false), 4000);
+    return () => window.clearTimeout(t);
+  }, [userScrolled]);
+
+  if (!track) {
+    return (
+      <div className="lyrics-view empty" style={{ ["--hue" as any]: 200 }}>
+        <p>Play a song to see its lyrics.</p>
+      </div>
+    );
+  }
+  const m = effectiveMeta(track);
+
+  return (
+    <div className="lyrics-view" style={{ ["--hue" as any]: hue }} onWheel={() => setUserScrolled(true)}>
+      <div className="lyrics-head">
+        <span>
+          {m.title} · {m.artists.join(", ")}
+        </span>
+        <div className="lyrics-tools">
+          {track.filePath && lyrics && !lyrics.instrumental && (
+            <button className="btn ghost small" onClick={() => saveLyricsFile(track)} title="Write a .lrc file next to the song">
+              <Icon name="download" size={14} /> Save lyrics file
+            </button>
+          )}
+          <button className="btn ghost small" onClick={reload} title="Look the lyrics up again">
+            <Icon name="sync" size={14} /> Refresh
+          </button>
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="lyrics-message">
+          <Icon name="spinner" size={28} />
+        </div>
+      ) : error ? (
+        <div className="lyrics-message">
+          <h2>Couldn't load lyrics</h2>
+          <p>{error}</p>
+          <button className="btn outline" onClick={reload}>
+            Try again
+          </button>
+        </div>
+      ) : !lyrics ? (
+        <div className="lyrics-message">
+          <h2>No lyrics found</h2>
+          <p>None of your lyrics sources have this song. You can add more sources in Settings.</p>
+          <button className="btn outline" onClick={() => navigate({ kind: "settings" })}>
+            Lyrics settings
+          </button>
+        </div>
+      ) : lyrics.instrumental ? (
+        <div className="lyrics-message">
+          <h2>Instrumental</h2>
+          <p>This song has no lyrics.</p>
+        </div>
+      ) : lyrics.synced ? (
+        <div className="lyrics-lines synced">
+          {lyrics.synced.map((l, i) => (
+            <div
+              key={i}
+              ref={(el) => {
+                lineRefs.current[i] = el;
+              }}
+              className={`lyric-line ${i === current ? "current" : i < current ? "past" : ""}`}
+              onClick={() => {
+                seek(l.time);
+                setUserScrolled(false);
+              }}
+            >
+              {l.text || "• • •"}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="lyrics-lines">
+          <p className="lyrics-note">These lyrics aren't synced to the song yet.</p>
+          {(lyrics.plain ?? "").split("\n").map((l, i) => (
+            <div key={i} className="lyric-line plain">
+              {l || " "}
+            </div>
+          ))}
+        </div>
+      )}
+      {lyrics && <div className="lyrics-credit">Lyrics provided by {lyrics.source}</div>}
+    </div>
+  );
+}
