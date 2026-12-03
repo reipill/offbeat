@@ -26,7 +26,7 @@ Offbeat is a personal music library and desktop player built around local listen
 - [Screenshots](#screenshots)
 - [Getting started](#getting-started)
 - [Building the app](#building-the-app)
-- [Connecting your Spotify account](#connecting-your-spotify-account-optional)
+- [External Integrations](#external-integrations-optional)
 - [Discord Rich Presence](#discord-rich-presence-optional)
 - [Where your data lives](#where-your-data-lives)
 - [Project layout](#project-layout)
@@ -40,20 +40,20 @@ Offbeat is a personal music library and desktop player built around local listen
 - **Playlist organization**: Create, rename, customize, and organize your playlists.
 - **Nested folders**: Arrange playlists and folders through drag-and-drop.
 - **Liked Songs**: Keep your favorite tracks in one place.
-- **Playlist portability**: Export and import playlists and music between Offbeat installations.
+- **Playlist portability**: Export and import playlists as well as their music files between Offbeat installations.
 
 ### Playback
 - **Record player view**: An interactive vinyl-inspired player with a spinning record, animated tonearm, and audio visualization.
 - **Scratch the record**: Manipulate playback speed or direction by dragging or scrolling over the record.
 - **Synced lyrics**: View lyrics in full-screen or in the Now Playing panel, synced via customizable online sources.
 - **Now Playing**: Access lyrics, artist information, credits, and your playback queue in a single bar.
-- **Quick search** Use (`Ctrl+K`) to find and play tracks in your collection.
+- **Quick search**: Use (`Ctrl+K`) to find and play tracks in your collection.
 - **Discord Rich Presence**: Share what you're listening to with your friends, utilizing user-connected Discord apps.
 
 ### Discover your music
 - **Daily Mixes**: Explore six automatically generated mixes from your own collection.
 - **Discover Weekly**: Discover new music based on your listening habits, refresh on demand.
-- **Recently played**: Return to music you've enjoyed recently
+- **Recently played**: Return to music you've enjoyed recently.
 - **Album pages**: Explore albums and their tracklists.
 - **Yearly Recap**: Revisit your listening year through stories covering your most played songs, artists, albums, genres, and other statistics.
 
@@ -68,10 +68,10 @@ Offbeat is a personal music library and desktop player built around local listen
 - **External metadata**: Enrich your collection with additional album, artist, and track information.
 
 ### Privacy and storage
-- **Local-first**: Your music files remain on your computer, nowhere else.
+- **Local-first**: Your music files remain on your computer. Offbeat uses them for local playback, library organization, and metadata management.
 - **Transparent storage**: View cached data of every category, listening history, and application storage all through settings.
 - **Manageable cache**: Inspect storage usage and clear individual categories of cached data.
-- **Data-usage policy**: User data stays on your PC no matter what. Offbeat does not have any official servers.
+- **Data-usage policy**: Offbeat does not send listening statistics, such as genres or minutes listened, to third-party integrations.
 
 ## Screenshots
 
@@ -89,7 +89,7 @@ Offbeat is a personal music library and desktop player built around local listen
 
 ### What you need
 
-**To use the app**: Nothing extra. On first launch Offbeat downloads the free tools it utilizes (yt‑dlp, FFmpeg and Deno, about 90 MB in total) into its own data folder, with no admin rights needed, and keeps yt‑dlp up to date by itself. If you already have any of them installed, those are used instead. On Linux, also install GStreamer's codecs (see [Linux](#building-the-app)) so M4A and Opus play.
+**To use the app**: Nothing extra. Optional tools can be later installed seamlessly in the settings menu. If said tools are already on your PC, it will automatically use the pre-installed ones. On Linux, also install GStreamer's codecs (see [Linux](#building-the-app)) so M4A and Opus play.
 
 **Building**: [Node.js](https://nodejs.org) 20+, [Rust](https://rustup.rs) (stable), and your OS's build tools: on Windows, "Desktop development with C++" from the Visual Studio Build Tools (WebView2 ships with Windows 11); on macOS, `xcode-select --install`; on Linux, see [Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/).
 
@@ -179,9 +179,9 @@ For local `npm run tauri build`s, set the same two values as environment variabl
 
 ## External integrations (optional)
 
-Syncing with certain external apps allows the users to view their already-made playlists in offbeat.
+Syncing with certain external apps allows you to view your already-made playlists in offbeat. Further instructions are expressed in the settings panel.
 
-1. Go to the App Developer Dashboard and create an app.
+1. Go to the App Developer Dashboard of said external source and create an app.
 2. Add this **Redirect URI**: `http://127.0.0.1:43821/callback`
 3. Copy the app's **Client ID** into **Settings → External App Account** in Offbeat and click **Connect App**.
 
@@ -232,9 +232,9 @@ src-tauri/src/             Rust backend
 ## Known limits
 
 - The link reading function for importing playlists may break if the source website updates their embed.
-- An external application's API only returns songs for playlists you own or collaborate on.
+- External integrations' APIs may only return songs for playlists you own or collaborate on.
 - Genres for Daily Mixes and recaps come from Apple's public iTunes Search API, and full album tracklists from the same source.
-- Downloading from YouTube may be against YouTube's terms of service. Offbeat is meant as a **personal tool** for music you have the right to listen to. The use of yt-dlp is for the convenience of downloading user-owned music more efficiently.
+- Offbeat is meant as a **personal tool** for music you have the right to listen to. The use of yt-dlp is strictly for the convenience of downloading user-owned music more efficiently.
 
 ---
 
