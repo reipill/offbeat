@@ -37,7 +37,7 @@ Offbeat is a personal music library and desktop player built around local listen
 ### Your personal library
 - **Local music collection**: Import individual audio files or entire folders.
 - **Automatic metadata**: Read existing tags and embedded cover artwork.
-- **Playlist organization** Create, rename, customize, and organize your playlists.
+- **Playlist organization**: Create, rename, customize, and organize your playlists.
 - **Nested folders**: Arrange playlists and folders through drag-and-drop.
 - **Liked Songs**: Keep your favorite tracks in one place.
 - **Playlist portability**: Export and import playlists and music between Offbeat installations.
@@ -71,7 +71,7 @@ Offbeat is a personal music library and desktop player built around local listen
 - **Local-first**: Your music files remain on your computer, nowhere else.
 - **Transparent storage**: View cached data of every category, listening history, and application storage all through settings.
 - **Manageable cache**: Inspect storage usage and clear individual categories of cached data.
-- **Data-usage policy**: User data stays on your PC no matter what. Nothing is sold or uploaded.
+- **Data-usage policy**: User data stays on your PC no matter what. Offbeat does not have any official servers.
 
 ## Screenshots
 
@@ -177,13 +177,13 @@ Updates are signed, so you need a signing key once:
 
 For local `npm run tauri build`s, set the same two values as environment variables first.
 
-## Connecting your Spotify account (optional)
+## External integrations (optional)
 
-Syncing with Spotify allows the users to view their already-made playlists in-app.
+Syncing with certain external apps allows the users to view their already-made playlists in offbeat.
 
-1. Go to the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) and create an app.
+1. Go to the App Developer Dashboard and create an app.
 2. Add this **Redirect URI**: `http://127.0.0.1:43821/callback`
-3. Copy the app's **Client ID** into **Settings → Spotify account** in Offbeat and click **Connect Spotify**.
+3. Copy the app's **Client ID** into **Settings → External App Account** in Offbeat and click **Connect App**.
 
 ## Discord Rich Presence (optional)
 
@@ -234,7 +234,7 @@ src-tauri/src/             Rust backend
 - The link reading function for importing playlists may break if the source website updates their embed.
 - Spotify's API only returns songs for playlists you own or collaborate on.
 - Genres for Daily Mixes and recaps come from Apple's public iTunes Search API, and full album tracklists from the same source.
-- Downloading from YouTube may be against YouTube's terms of service. Offbeat is meant as a **personal tool** for music you have the right to listen to. The use of YT-DLP is intended for the convenience of downloading user-owned music more efficiently.
+- Downloading from YouTube may be against YouTube's terms of service. Offbeat is meant as a **personal tool** for music you have the right to listen to. The use of yt-dlp is for the convenience of downloading user-owned music more efficiently.
 
 ---
 
