@@ -31,6 +31,7 @@ import { checkRecapSeason, loadRecaps } from "./recap";
 import { loadStats } from "./stats";
 import { applyTheme } from "./theme";
 import { loadFrozenMixes } from "./mixes";
+import { initDiscord } from "./discord";
 
 // ------------------------------------------------------------------ startup
 
@@ -90,6 +91,7 @@ async function doInit() {
   const tools = await api.toolsStatus(settings.ytDlpPath, settings.ffmpegPath).catch(() => null);
   const toolsMissing = tools ? [!tools.ytDlp.path && "yt-dlp", !tools.ffmpeg.path && "ffmpeg", !tools.deno.path && "deno"].filter(Boolean) as string[] : [];
   set({ paths, settings, library, auth: { ...auth, displayName: undefined }, ready: true, toolsMissing });
+  initDiscord();
   // Keep the app's own yt-dlp current (checks every few days, quietly).
   window.setTimeout(() => api.autoUpdateYtDlp().catch(() => null), 15_000);
   initPlayer();

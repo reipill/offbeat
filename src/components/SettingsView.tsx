@@ -9,6 +9,7 @@ import { ask, set, toast, updateSettings, useStore } from "../store";
 import { forgetAnalysis } from "../analysis";
 import { forgetLookups } from "../albums";
 import { forgetFrozenMixes } from "../mixes";
+import { DEFAULT_DISCORD_APP_ID, refreshDiscord } from "../discord";
 import type { AudioFormat, AudioQuality } from "../types";
 import { LyricsSettings } from "./LyricsSettings";
 import { ColorWheel, Toggle } from "./common";
@@ -190,6 +191,53 @@ function SavedData() {
   );
 }
 
+function DiscordSettings() {
+  const enabled = useStore((s) => s.settings.discordEnabled);
+  const appId = useStore((s) => s.settings.discordAppId);
+  const [draft, setDraft] = useState(appId);
+  const builtIn = !!DEFAULT_DISCORD_APP_ID;
+  return (
+    <section className="settings-section">
+      <h2>Discord</h2>
+      <Row label="Show what you're listening to" hint="Shows the song, artist, album art and a progress bar on your Discord profile while Discord is open.">
+        <Toggle
+          checked={enabled}
+          onChange={(v) => {
+            updateSettings({ discordEnabled: v });
+            refreshDiscord();
+          }}
+          label="Discord Rich Presence"
+        />
+      </Row>
+      <Row
+        label="Discord Application ID"
+        hint={
+          builtIn
+            ? "Optional. This build already has one; enter another to use your own app's name and images."
+            : "Needed once: create an application at discord.com/developers/applications (its name is what appears after \"Listening to\"), then paste its Application ID here."
+        }
+      >
+        <input
+          className="text-input"
+          value={draft}
+          placeholder={builtIn ? "Built in" : "e.g. 1234567890123456789"}
+          onChange={(e) => setDraft(e.target.value.replace(/[^0-9]/g, ""))}
+          onBlur={() => {
+            if (draft !== appId) {
+              updateSettings({ discordAppId: draft });
+              refreshDiscord();
+            }
+          }}
+        />
+      </Row>
+      <p className="settings-note">
+        Album art shows for songs with an online cover. To show the Offbeat icon for the rest, upload it in your Discord application under Rich Presence → Art Assets with the name
+        <code> offbeat</code> (optionally also <code>play</code> and <code>pause</code> badges).
+      </p>
+    </section>
+  );
+}
+
 /** Only in development builds (npm run tauri dev); left out of release builds. */
 function DeveloperSettings() {
   if (!import.meta.env.DEV) return null;
@@ -352,6 +400,8 @@ export function SettingsView() {
           </select>
         </Row>
       </section>
+
+      <DiscordSettings />
 
       <SavedData />
 

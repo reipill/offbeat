@@ -1,3 +1,4 @@
+mod discord;
 mod downloader;
 mod extra;
 mod importer;
@@ -51,6 +52,8 @@ pub fn run() {
             tools::install_ytdlp,
             tools::update_ytdlp,
             tools::install_tool,
+            discord::discord_presence,
+            discord::discord_disconnect,
             tools::auto_update_ytdlp,
             extra::image_color,
             extra::read_audio_bytes,

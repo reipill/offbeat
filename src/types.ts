@@ -133,8 +133,12 @@ export interface Settings {
   spotifyClientId: string;
   volume: number;
   theme: Theme;
-  /** Per-song caches (tempo, transcribed notes) not used for this many days are deleted. */
+  /** Per-song caches (tempo data) not used for this many days are deleted. */
   cacheDays: number;
+  /** Show what's playing on Discord (Rich Presence). */
+  discordEnabled: boolean;
+  /** Discord Application ID; empty uses the one built into the app, if any. */
+  discordAppId: string;
 }
 
 export interface Theme {

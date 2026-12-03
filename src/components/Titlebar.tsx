@@ -8,12 +8,17 @@ import { useStore } from "../store";
 export function Titlebar() {
   const os = useStore((s) => s.paths?.os);
   const [maximized, setMaximized] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   const mac = os === "macos";
 
   useEffect(() => {
     const w = getCurrentWindow();
     let unlisten: (() => void) | undefined;
-    const check = () => w.isMaximized().then(setMaximized).catch(() => {});
+    const check = () => {
+      w.isMaximized().then(setMaximized).catch(() => {});
+      // In full screen macOS hides its window buttons, so the space kept for them goes too.
+      w.isFullscreen().then(setFullscreen).catch(() => {});
+    };
     check();
     w.onResized(check)
       .then((u) => (unlisten = u))
@@ -23,7 +28,7 @@ export function Titlebar() {
 
   const w = () => getCurrentWindow();
   return (
-    <div className={`titlebar ${mac ? "mac" : ""}`} data-tauri-drag-region>
+    <div className={`titlebar ${mac ? "mac" : ""} ${fullscreen ? "fullscreen" : ""}`} data-tauri-drag-region>
       <div className="titlebar-brand" data-tauri-drag-region>
         <img src="/icon.png" alt="" width={18} height={18} draggable={false} data-tauri-drag-region />
         <span data-tauri-drag-region>Offbeat</span>

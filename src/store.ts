@@ -117,6 +117,8 @@ export const defaultSettings: Settings = {
   volume: 0.8,
   theme: { primary: "#1a0f0a", secondary: "#e8302a", accent: "#ffffff" },
   cacheDays: 60,
+  discordEnabled: true,
+  discordAppId: "",
 };
 
 export const useStore = create<AppState>(() => ({

@@ -27,6 +27,7 @@ Sync playlists by link or from your account, download them in the quality you ch
 - [Getting started](#getting-started)
 - [Building the app](#building-the-app)
 - [Connecting your Spotify account](#connecting-your-spotify-account-optional)
+- [Discord Rich Presence](#discord-rich-presence-optional)
 - [Where your data lives](#where-your-data-lives)
 - [Project layout](#project-layout)
 - [Known limits](#known-limits)
@@ -54,6 +55,7 @@ Sync playlists by link or from your account, download them in the quality you ch
 - **Synced lyrics**, full‑screen or in the Now Playing panel; click a line to jump to it.
 - **Now Playing panel** with lyrics, artist info, credits and the queue.
 - **Search bar** (`Ctrl+K`) to play any downloaded song on its own.
+- **Discord Rich Presence**: "Listening to" with the song, artist, album art and a progress bar (see [Discord setup](#discord-rich-presence-optional)).
 
 ### Made for you
 - **Daily Mixes**: six mixes of your own songs, grouped by genre, mood or decade, reshuffled at the start of each day.
@@ -181,6 +183,12 @@ Adding playlists **by link** needs no account. To pick from your own playlists (
 2. Add this **Redirect URI**: `http://127.0.0.1:43821/callback`
 3. Copy the app's **Client ID** into **Settings → Spotify account** in Offbeat and click **Connect Spotify**.
 
+## Discord Rich Presence (optional)
+
+1. Create an application at the [Discord Developer Portal](https://discord.com/developers/applications). Its name is what appears after "Listening to", so call it **Offbeat**.
+2. Paste its **Application ID** into **Settings → Discord** in Offbeat. To turn it on for everyone using your builds instead, put the ID in `DEFAULT_DISCORD_APP_ID` in `src/discord.ts`.
+3. Optional: under **Rich Presence → Art Assets**, upload the app icon named `offbeat` (shown for songs without an online cover), plus `play` and `pause` badges.
+
 ## Where your data lives
 
 | What | Where |
@@ -204,6 +212,7 @@ src/                       React + TypeScript frontend
   mixes.ts                 Daily Mixes and Discover Weekly
   albums.ts                album pages, full tracklists, artist genres
   stats.ts / recap.ts      listening stats and yearly recaps
+  discord.ts               Discord Rich Presence
   theme.ts                 colorways
   components/              UI (Home, playlists, record player, recap stories, first-launch setup…)
 src-tauri/src/             Rust backend
@@ -211,6 +220,7 @@ src-tauri/src/             Rust backend
   downloader.rs            YouTube search, match scoring, downloads
   extra.rs                 cover colors, previews, YouTube Music radios
   share.rs                 playlist .zip export and import
+  discord.rs               Discord Rich Presence (local IPC)
   tags.rs / importer.rs    metadata, cover art, importing files
   storage.rs / net.rs      app data, caches, HTTP
   tools.rs                 finding, downloading and updating yt-dlp, FFmpeg, Deno

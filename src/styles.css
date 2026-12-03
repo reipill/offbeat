@@ -833,7 +833,8 @@ kbd { font-family: inherit; font-size: 11px; padding: 1px 6px; border-radius: 4p
 .window-body { flex: 1; min-height: 0; position: relative; }
 .window-body > .app, .window-body > .onboarding, .window-body > .splash, .window-body > .fatal { height: 100%; }
 .titlebar { height: 34px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; background: var(--bg); color: var(--muted); user-select: none; }
-.titlebar.mac { padding-left: 76px; }
+.titlebar.mac { padding-left: 76px; transition: padding-left .2s ease; }
+.titlebar.mac.fullscreen { padding-left: 0; }
 .titlebar-brand { display: flex; align-items: center; gap: 8px; padding-left: 12px; font-size: 12px; font-weight: 700; letter-spacing: .02em; height: 100%; }
 .titlebar-brand img { border-radius: 4px; image-rendering: auto; }
 .titlebar-buttons { display: flex; height: 100%; }

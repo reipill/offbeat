@@ -118,6 +118,20 @@ export const api = {
   installYtDlp: () => invoke<string>("install_ytdlp"),
   updateYtDlp: (ytDlp: string) => invoke<string>("update_ytdlp", { ytDlp: opt(ytDlp) }),
   installTool: (tool: string) => invoke<string>("install_tool", { tool }),
+  discordPresence: (
+    clientId: string,
+    presence: {
+      details: string;
+      state: string;
+      largeImage: string | null;
+      largeText: string | null;
+      smallImage: string | null;
+      smallText: string | null;
+      start: number | null;
+      end: number | null;
+    } | null,
+  ) => invoke<boolean>("discord_presence", { clientId, presence }),
+  discordDisconnect: () => invoke<void>("discord_disconnect"),
   autoUpdateYtDlp: () => invoke<string | null>("auto_update_ytdlp"),
 
   cacheStats: () => invoke<{ kind: string; files: number; bytes: number }[]>("cache_stats"),
