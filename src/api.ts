@@ -117,6 +117,8 @@ export const api = {
     invoke<ToolsStatus>("tools_status", { ytDlp: opt(ytDlp), ffmpeg: opt(ffmpeg) }),
   installYtDlp: () => invoke<string>("install_ytdlp"),
   updateYtDlp: (ytDlp: string) => invoke<string>("update_ytdlp", { ytDlp: opt(ytDlp) }),
+  installTool: (tool: string) => invoke<string>("install_tool", { tool }),
+  autoUpdateYtDlp: () => invoke<string | null>("auto_update_ytdlp"),
 
   cacheStats: () => invoke<{ kind: string; files: number; bytes: number }[]>("cache_stats"),
   cachePrune: (kind: string, days: number) => invoke<number>("cache_prune", { kind, days }),

@@ -42,6 +42,7 @@ Sync playlists by link or from your account, download them in the quality you ch
 - **Import your own files** (single files or whole folders); their tags and cover art are read automatically.
 
 ### Downloads
+- **No manual setup**: the tools Offbeat downloads with (yt‑dlp, FFmpeg, Deno) are fetched automatically on first launch, and yt‑dlp keeps itself up to date.
 - Matches each song to the best YouTube upload (duration, title, official "Topic" channels; skips live, cover and remix versions), then downloads it with **yt‑dlp**.
 - **Per‑playlist download toggle**, like Spotify. Quality from *best available* down to 96 kbps.
 - **Editable metadata** written into the files; your edits survive syncs.
@@ -97,13 +98,9 @@ Pause a song, open the record player, then flick or scroll the record. While pau
 
 ### What you need
 
-| To build | To download music |
-|---|---|
-| [Node.js](https://nodejs.org) 20+ | **yt‑dlp**: the *Install* button in Settings |
-| [Rust](https://rustup.rs) (stable) | **FFmpeg**: `winget install Gyan.FFmpeg` · `brew install ffmpeg` · your package manager |
-| Your OS's build tools (below) | **Deno** (yt‑dlp needs it for YouTube): `winget install DenoLand.Deno` · `brew install deno` |
+**To use the app:** nothing extra. On first launch Offbeat downloads the free tools it needs (yt‑dlp, FFmpeg and Deno, about 90 MB in total) into its own data folder, with no admin rights needed, and keeps yt‑dlp up to date by itself. If you already have any of them installed, those are used instead. On Linux, also install GStreamer's codecs (see [Linux](#building-the-app)) so M4A and Opus play.
 
-**Build tools:** on Windows, "Desktop development with C++" from the Visual Studio Build Tools (WebView2 ships with Windows 11). On macOS, `xcode-select --install`. On Linux, see [Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/).
+**To build it:** [Node.js](https://nodejs.org) 20+, [Rust](https://rustup.rs) (stable), and your OS's build tools: on Windows, "Desktop development with C++" from the Visual Studio Build Tools (WebView2 ships with Windows 11); on macOS, `xcode-select --install`; on Linux, see [Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ### Run in development
 
@@ -156,7 +153,7 @@ npm install && npm run tauri build
 You get `.deb`, `.rpm` and `.AppImage`. Audio plays through GStreamer, so install its codecs where you run the app:
 
 ```bash
-sudo apt install ffmpeg gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+sudo apt install gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
 ```
 
 </details>
@@ -166,7 +163,7 @@ sudo apt install ffmpeg gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstre
 
 ```bash
 sudo pacman -S --needed base-devel webkit2gtk-4.1 curl wget file openssl appmenu-gtk-module libappindicator-gtk3 librsvg xdotool rustup nodejs npm
-sudo pacman -S ffmpeg deno gst-plugins-good gst-plugins-bad gst-libav fuse2
+sudo pacman -S gst-plugins-good gst-plugins-bad gst-libav fuse2
 rustup default stable
 npm install
 npm run tauri build -- --bundles appimage
@@ -208,7 +205,7 @@ src/                       React + TypeScript frontend
   albums.ts                album pages, full tracklists, artist genres
   stats.ts / recap.ts      listening stats and yearly recaps
   theme.ts                 colorways
-  components/              UI (Home, playlists, record player, recap stories, dialogs…)
+  components/              UI (Home, playlists, record player, recap stories, first-launch setup…)
 src-tauri/src/             Rust backend
   spotify.rs               link scraping, PKCE login, API requests
   downloader.rs            YouTube search, match scoring, downloads
@@ -216,7 +213,7 @@ src-tauri/src/             Rust backend
   share.rs                 playlist .zip export and import
   tags.rs / importer.rs    metadata, cover art, importing files
   storage.rs / net.rs      app data, caches, HTTP
-  tools.rs                 finding and installing yt-dlp, FFmpeg, Deno
+  tools.rs                 finding, downloading and updating yt-dlp, FFmpeg, Deno
 ```
 
 ## Known limits

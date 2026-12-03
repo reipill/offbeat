@@ -1,0 +1,85 @@
+# Builds Offbeat for Windows, macOS and Linux and attaches the installers to a GitHub Release.
+#
+# Start it by either:
+#   - pushing a version tag:   git tag v0.1.0  &&  git push origin v0.1.0
+#   - or running it by hand:   GitHub -> Actions -> Release -> Run workflow
+#
+# The release is created as a draft named after the version in src-tauri/tauri.conf.json.
+# Check it on the Releases page, then click "Publish release".
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # needed to create the release and upload files
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            platform: windows-latest
+            args: ""
+          - name: macOS (Apple Silicon)
+            platform: macos-latest
+            args: "--target aarch64-apple-darwin"
+          - name: macOS (Intel)
+            platform: macos-latest
+            args: "--target x86_64-apple-darwin"
+          - name: Linux
+            platform: ubuntu-22.04
+            args: ""
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Install Linux build libraries
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Cache Rust builds
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install npm packages
+        run: npm ci
+
+      - name: Build and upload to the release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: "Offbeat v__VERSION__"
+          releaseBody: |
+            **Windows:** download the `-setup.exe`. Windows will warn because the app isn't signed: click *More info → Run anyway*.
+            **macOS:** `aarch64` is for Apple Silicon (M1 and newer), `x64` for Intel Macs. Right-click the app and choose *Open* the first time.
+            **Linux:** `.AppImage` runs on most distros, `.deb` for Debian/Ubuntu, `.rpm` for Fedora.
+
+            Offbeat also needs yt-dlp (installs from Settings), FFmpeg and Deno. See the README.
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}

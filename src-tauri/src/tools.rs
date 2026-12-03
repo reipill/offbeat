@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 use std::path::PathBuf;
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 
 pub fn bin_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = crate::storage::data_dir(app)?.join("bin");
@@ -108,36 +108,184 @@ pub async fn tools_status(
     })
 }
 
-/// Downloads the official standalone yt-dlp build into the app's bin folder.
-#[tauri::command]
-pub async fn install_ytdlp(app: AppHandle) -> Result<String, String> {
-    let asset = match std::env::consts::OS {
-        "windows" => "yt-dlp.exe",
-        "macos" => "yt-dlp_macos",
-        _ => "yt-dlp_linux",
-    };
-    let url = format!("https://github.com/yt-dlp/yt-dlp/releases/latest/download/{asset}");
-    let bytes = reqwest::Client::new()
-        .get(&url)
+// ------------------------------------------------------------------ automatic setup
+//
+// Everything is downloaded into the app's own bin folder (no admin rights, nothing system-wide):
+//   yt-dlp  official standalone build           github.com/yt-dlp/yt-dlp
+//   Deno    official release                    github.com/denoland/deno
+//   FFmpeg  single-file static build (with MP3, AAC and Opus encoders)
+//           github.com/eugeneware/ffmpeg-static
+// Tools the user already has (system PATH, or a path in Settings) are used instead.
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct SetupProgress {
+    tool: String,
+    received: u64,
+    total: Option<u64>,
+    /// "downloading", "unpacking", "done" or "error"
+    stage: String,
+    error: Option<String>,
+}
+
+fn emit(app: &AppHandle, tool: &str, received: u64, total: Option<u64>, stage: &str, error: Option<String>) {
+    let _ = app.emit("tools-progress", SetupProgress { tool: tool.into(), received, total, stage: stage.into(), error });
+}
+
+async fn download(app: &AppHandle, tool: &str, url: &str) -> Result<Vec<u8>, String> {
+    let mut resp = reqwest::Client::new()
+        .get(url)
         .header("User-Agent", "Offbeat")
         .send()
         .await
         .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("Download failed: {e}"))?
-        .bytes()
-        .await
-        .map_err(|e| e.to_string())?;
-    let target = bin_dir(&app)?.join(exe_name("yt-dlp"));
-    std::fs::write(&target, &bytes).map_err(|e| e.to_string())?;
+        .map_err(|e| format!("Download failed: {e}"))?;
+    let total = resp.content_length();
+    let mut buf = Vec::with_capacity(total.unwrap_or(0) as usize);
+    let mut last = 0u64;
+    while let Some(chunk) = resp.chunk().await.map_err(|e| format!("Download interrupted: {e}"))? {
+        buf.extend_from_slice(&chunk);
+        let got = buf.len() as u64;
+        if got - last > 256 * 1024 {
+            last = got;
+            emit(app, tool, got, total, "downloading", None);
+        }
+    }
+    emit(app, tool, buf.len() as u64, total, "unpacking", None);
+    Ok(buf)
+}
+
+/// Writes an executable atomically (temp file, then rename) and makes it runnable.
+fn install_exe(app: &AppHandle, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let target = bin_dir(app)?.join(exe_name(name));
+    let tmp = target.with_extension("download");
+    std::fs::write(&tmp, bytes).map_err(|e| format!("Couldn't save {name}: {e}"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| e.to_string())?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
     }
-    version_of(&app, &target, "--version")
-        .await
-        .ok_or_else(|| "yt-dlp was downloaded but won't run".to_string())
+    if target.exists() {
+        let _ = std::fs::remove_file(&target);
+    }
+    std::fs::rename(&tmp, &target).map_err(|e| format!("Couldn't save {name}: {e}"))?;
+    Ok(target)
+}
+
+fn arch() -> &'static str {
+    std::env::consts::ARCH
+}
+
+fn ytdlp_asset() -> Result<&'static str, String> {
+    Ok(match (std::env::consts::OS, arch()) {
+        ("windows", _) => "yt-dlp.exe",
+        ("macos", _) => "yt-dlp_macos",
+        ("linux", "aarch64") => "yt-dlp_linux_aarch64",
+        ("linux", _) => "yt-dlp_linux",
+        (os, _) => return Err(format!("No yt-dlp download for {os}")),
+    })
+}
+
+fn deno_target() -> Result<&'static str, String> {
+    Ok(match (std::env::consts::OS, arch()) {
+        ("windows", _) => "x86_64-pc-windows-msvc",
+        ("macos", "aarch64") => "aarch64-apple-darwin",
+        ("macos", _) => "x86_64-apple-darwin",
+        ("linux", "aarch64") => "aarch64-unknown-linux-gnu",
+        ("linux", _) => "x86_64-unknown-linux-gnu",
+        (os, _) => return Err(format!("No Deno download for {os}")),
+    })
+}
+
+fn ffmpeg_asset() -> Result<&'static str, String> {
+    Ok(match (std::env::consts::OS, arch()) {
+        ("windows", _) => "ffmpeg-win32-x64.gz",
+        ("macos", "aarch64") => "ffmpeg-darwin-arm64.gz",
+        ("macos", _) => "ffmpeg-darwin-x64.gz",
+        ("linux", "aarch64") => "ffmpeg-linux-arm64.gz",
+        ("linux", _) => "ffmpeg-linux-x64.gz",
+        (os, _) => return Err(format!("No FFmpeg download for {os}")),
+    })
+}
+
+async fn install(app: &AppHandle, tool: &str) -> Result<String, String> {
+    let path = match tool {
+        "yt-dlp" => {
+            let url = format!("https://github.com/yt-dlp/yt-dlp/releases/latest/download/{}", ytdlp_asset()?);
+            let bytes = download(app, tool, &url).await?;
+            install_exe(app, "yt-dlp", &bytes)?
+        }
+        "deno" => {
+            let url = format!("https://github.com/denoland/deno/releases/latest/download/deno-{}.zip", deno_target()?);
+            let bytes = download(app, tool, &url).await?;
+            let exe = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, String> {
+                let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| format!("Couldn't open the Deno download: {e}"))?;
+                let mut f = zip.by_name(&exe_name("deno")).map_err(|_| "The Deno download didn't contain deno".to_string())?;
+                let mut out = Vec::new();
+                std::io::Read::read_to_end(&mut f, &mut out).map_err(|e| e.to_string())?;
+                Ok(out)
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+            install_exe(app, "deno", &exe)?
+        }
+        "ffmpeg" => {
+            let url = format!("https://github.com/eugeneware/ffmpeg-static/releases/download/b6.0/{}", ffmpeg_asset()?);
+            let bytes = download(app, tool, &url).await?;
+            let exe = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, String> {
+                let mut out = Vec::new();
+                std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(bytes.as_slice()), &mut out).map_err(|e| format!("Couldn't unpack FFmpeg: {e}"))?;
+                Ok(out)
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+            install_exe(app, "ffmpeg", &exe)?
+        }
+        other => return Err(format!("Unknown tool: {other}")),
+    };
+    let arg = if tool == "ffmpeg" { "-version" } else { "--version" };
+    let version = version_of(app, &path, arg).await.ok_or_else(|| format!("{tool} was downloaded but won't run"))?;
+    emit(app, tool, 0, None, "done", None);
+    Ok(version)
+}
+
+/// Downloads one tool into the app's bin folder. Progress comes as "tools-progress" events.
+#[tauri::command]
+pub async fn install_tool(app: AppHandle, tool: String) -> Result<String, String> {
+    let res = install(&app, &tool).await;
+    if let Err(e) = &res {
+        emit(&app, &tool, 0, None, "error", Some(e.clone()));
+    }
+    res
+}
+
+/// Kept for the Settings button: same as install_tool("yt-dlp").
+#[tauri::command]
+pub async fn install_ytdlp(app: AppHandle) -> Result<String, String> {
+    install_tool(app, "yt-dlp".into()).await
+}
+
+/// Keeps the app's own yt-dlp current (YouTube changes often break old versions).
+/// Runs at most every few days; does nothing for a yt-dlp the user installed themselves.
+#[tauri::command]
+pub async fn auto_update_ytdlp(app: AppHandle) -> Result<Option<String>, String> {
+    let dir = bin_dir(&app)?;
+    let exe = dir.join(exe_name("yt-dlp"));
+    if !exe.is_file() {
+        return Ok(None);
+    }
+    let marker = dir.join(".yt-dlp-checked");
+    let recent = std::fs::metadata(&marker)
+        .and_then(|m| m.modified())
+        .map(|t| t.elapsed().map(|e| e.as_secs() < 3 * 86400).unwrap_or(false))
+        .unwrap_or(false);
+    if recent {
+        return Ok(None);
+    }
+    let out = command(&app, &exe).arg("-U").output().await.map_err(|e| e.to_string())?;
+    let _ = std::fs::write(&marker, b"");
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    Ok(text.lines().rev().find(|l| !l.trim().is_empty()).map(|l| l.trim().to_string()))
 }
 
 #[tauri::command]

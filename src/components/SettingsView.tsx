@@ -366,11 +366,14 @@ export function SettingsView() {
 
       <section className="settings-section">
         <h2>Tools</h2>
-        <p className="settings-note">Offbeat uses yt-dlp to find and download audio, FFmpeg to convert it, and Deno, which yt-dlp needs for YouTube.</p>
-        <ToolRow name="yt-dlp" info={tools?.ytDlp} hint="Not found. Install it with the button.">
-          <button className="btn outline small" disabled={!!busy} onClick={() => run("yt", () => api.installYtDlp(), "yt-dlp installed")}>
+        <p className="settings-note">
+          Offbeat uses yt-dlp to find and download audio, FFmpeg to convert it, and Deno, which yt-dlp needs for YouTube. They're downloaded into Offbeat's own folder
+          automatically, and yt-dlp keeps itself up to date. Ones already installed on your computer are used instead.
+        </p>
+        <ToolRow name="yt-dlp" info={tools?.ytDlp} hint="Not found. Download it with the button.">
+          <button className="btn outline small" disabled={!!busy} onClick={() => run("yt", () => api.installTool("yt-dlp"), "yt-dlp installed")}>
             {busy === "yt" ? <Icon name="spinner" size={14} /> : null}
-            {tools?.ytDlp.path ? "Reinstall" : "Install"}
+            {tools?.ytDlp.path ? "Reinstall" : "Download"}
           </button>
           {tools?.ytDlp.path && (
             <button
@@ -383,8 +386,22 @@ export function SettingsView() {
             </button>
           )}
         </ToolRow>
-        <ToolRow name="FFmpeg" info={tools?.ffmpeg} hint={`Not found. ${ffmpegHint}, then restart Offbeat.`} />
-        <ToolRow name="Deno" info={tools?.deno} hint={`Not found. ${denoHint}, then restart Offbeat.`} />
+        <ToolRow name="FFmpeg" info={tools?.ffmpeg} hint={`Not found. Download it with the button (or ${ffmpegHint.charAt(0).toLowerCase()}${ffmpegHint.slice(1)}).`}>
+          {(!tools?.ffmpeg.path || tools.ffmpeg.managed) && (
+            <button className="btn outline small" disabled={!!busy} onClick={() => run("ff", () => api.installTool("ffmpeg"), "FFmpeg installed")}>
+              {busy === "ff" ? <Icon name="spinner" size={14} /> : null}
+              {tools?.ffmpeg.path ? "Reinstall" : "Download"}
+            </button>
+          )}
+        </ToolRow>
+        <ToolRow name="Deno" info={tools?.deno} hint={`Not found. Download it with the button (or ${denoHint.charAt(0).toLowerCase()}${denoHint.slice(1)}).`}>
+          {(!tools?.deno.path || tools.deno.managed) && (
+            <button className="btn outline small" disabled={!!busy} onClick={() => run("de", () => api.installTool("deno"), "Deno installed")}>
+              {busy === "de" ? <Icon name="spinner" size={14} /> : null}
+              {tools?.deno.path ? "Reinstall" : "Download"}
+            </button>
+          )}
+        </ToolRow>
         <details className="advanced">
           <summary>Custom tool paths</summary>
           <Row label="yt-dlp path" hint="Leave empty to find it automatically.">

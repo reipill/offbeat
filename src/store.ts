@@ -72,6 +72,8 @@ export interface AppState {
   recaps: Recap[];
   /** Recap being shown as stories. */
   recapOpen: Recap | null;
+  /** Tools still to download on first launch (null until checked). */
+  toolsMissing: string[] | null;
 }
 
 export const defaultSettings: Settings = {
@@ -136,6 +138,7 @@ export const useStore = create<AppState>(() => ({
   stats: { version: 1, years: {}, recent: [] },
   recaps: [],
   recapOpen: null,
+  toolsMissing: null,
 }));
 
 /** A song from the library, or a streamable one (Discover Weekly). */

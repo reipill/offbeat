@@ -50,6 +50,8 @@ pub fn run() {
             tools::tools_status,
             tools::install_ytdlp,
             tools::update_ytdlp,
+            tools::install_tool,
+            tools::auto_update_ytdlp,
             extra::image_color,
             extra::read_audio_bytes,
             extra::save_cover,

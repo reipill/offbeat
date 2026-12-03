@@ -7,6 +7,7 @@ import { RecapStories } from "./components/RecapStories";
 import { RecordView } from "./components/RecordView";
 import { TopSearch } from "./components/TopSearch";
 import { Titlebar } from "./components/Titlebar";
+import { ToolSetup } from "./components/ToolSetup";
 import { Dialogs } from "./components/Dialogs";
 import { HomeView } from "./components/HomeView";
 import { PlayerBar } from "./components/PlayerBar";
@@ -67,6 +68,7 @@ function Onboarding() {
 export default function App() {
   const ready = useStore((s) => s.ready);
   const musicDir = useStore((s) => s.settings.musicDir);
+  const toolsMissing = useStore((s) => s.toolsMissing);
   const history = useStore((s) => s.history);
   const view = useStore((s) => s.view);
   const panel = useStore((s) => s.settings.rightPanel);
@@ -100,6 +102,7 @@ export default function App() {
   );
   if (fatal) return framed(<div className="fatal">Offbeat couldn't start: {fatal}</div>);
   if (!ready) return framed(<div className="splash"><Icon name="spinner" size={32} /></div>);
+  if (toolsMissing && toolsMissing.length) return framed(<ToolSetup />);
   if (!musicDir) return framed(<Onboarding />);
 
   return (
