@@ -29,7 +29,6 @@ Offbeat is a personal music library and desktop player built around local listen
 - [External Integrations](#external-integrations-optional)
 - [Discord Rich Presence](#discord-rich-presence-optional)
 - [Where your data lives](#where-your-data-lives)
-- [Project layout](#project-layout)
 - [Known limits](#known-limits)
 
 ## Features
@@ -199,35 +198,6 @@ Syncing with certain external apps allows you to view your already-made playlist
 | Music files | The folder you choose on first launch (changeable in Settings) |
 
 To move to another computer, copy both folders and set the music folder in Settings. Paths inside `library.json` are absolute, so songs show as missing until the path matches or you re‑download them. To move just one playlist, use **Export as .zip**.
-
-## Project layout
-
-```
-src/                       React + TypeScript frontend
-  actions.ts               app actions: playlists, sync, likes, imports, zips
-  sync.ts                  sync planning (ignored and hand-added songs are protected)
-  sources.ts               Web API calls
-  downloads.ts             download queue: match → yt-dlp → tags
-  player.ts                playback (local files and Discover previews)
-  spin.ts / scratch.ts     record spin, hand control and scratch audio
-  analysis.ts              tempo (BPM), beat and loudness analysis
-  mixes.ts                 Daily Mixes and Discover Weekly
-  albums.ts                album pages, full tracklists, artist genres
-  stats.ts / recap.ts      listening stats and yearly recaps
-  discord.ts               Discord Rich Presence
-  updater.ts               checking for and installing new versions
-  theme.ts                 colorways
-  components/              UI (Home, playlists, record player, recap stories, first-launch setup…)
-src-tauri/src/             Rust backend
-  spotify.rs               PKCE login, API requests
-  downloader.rs            YouTube search, match scoring, downloads
-  extra.rs                 cover colors, previews, YouTube Music radios
-  share.rs                 playlist .zip export and import
-  discord.rs               Discord Rich Presence (local IPC)
-  tags.rs / importer.rs    metadata, cover art, importing files
-  storage.rs / net.rs      app data, caches, HTTP
-  tools.rs                 finding, downloading and updating yt-dlp, FFmpeg, Deno
-```
 
 ## Known limits
 
