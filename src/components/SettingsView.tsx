@@ -10,6 +10,9 @@ import { forgetAnalysis } from "../analysis";
 import { forgetLookups } from "../albums";
 import { forgetFrozenMixes } from "../mixes";
 import { DEFAULT_DISCORD_APP_ID, refreshDiscord } from "../discord";
+import { checkForUpdates, installUpdate } from "../updater";
+import { getVersion } from "@tauri-apps/api/app";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import type { AudioFormat, AudioQuality } from "../types";
 import { LyricsSettings } from "./LyricsSettings";
 import { ColorWheel, Toggle } from "./common";
@@ -187,6 +190,45 @@ function SavedData() {
           <Icon name="trash" size={14} /> Clear all cache ({size(total)})
         </button>
       </div>
+    </section>
+  );
+}
+
+function AboutSettings() {
+  const [version, setVersion] = useState("");
+  const [busy, setBusy] = useState(false);
+  const update = useStore((s) => s.update);
+  useEffect(() => {
+    getVersion().then(setVersion).catch(() => {});
+  }, []);
+  return (
+    <section className="settings-section">
+      <h2>About</h2>
+      <Row label={`Offbeat ${version}`} hint={update ? `Version ${update.version} is available.` : "Offbeat checks for new versions on GitHub and offers to install them."}>
+        {update ? (
+          <button className="btn primary small" onClick={() => (set((s) => (s.update ? { update: { ...s.update, dismissed: false } } : {})), installUpdate())}>
+            Update to {update.version}
+          </button>
+        ) : (
+          <button
+            className="btn outline small"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              await checkForUpdates(true);
+              setBusy(false);
+            }}
+          >
+            {busy ? <Icon name="spinner" size={14} /> : null}
+            Check for updates
+          </button>
+        )}
+      </Row>
+      <Row label="Source code" hint="github.com/reipill/offbeat">
+        <button className="btn plain small" onClick={() => openUrl("https://github.com/reipill/offbeat")}>
+          <Icon name="external" size={14} /> Open on GitHub
+        </button>
+      </Row>
     </section>
   );
 }
@@ -508,6 +550,8 @@ export function SettingsView() {
           </>
         )}
       </section>
+
+      <AboutSettings />
 
       <DeveloperSettings />
     </div>

@@ -67,6 +67,7 @@ Sync playlists by link or from your account, download them in the quality you ch
 ### Make it yours
 - **Custom colors**: pick primary, secondary and accent colors with a color wheel, or use a preset. The default is *Domo*.
 - **Playlist covers and colors**: change any playlist's name, description and cover; its header color matches the cover automatically, or you can pick one.
+- **Updates itself**: when a new release is out, Offbeat offers to install it and restarts.
 - **Custom title bar** in the app's colors, smooth animations throughout, and instant tooltips.
 
 ### Share
@@ -175,6 +176,19 @@ If the AppImage step fails while stripping files, run it with `NO_STRIP=true` in
 
 </details>
 
+### Publishing releases with auto-update
+
+Releases are built by the **Release** workflow (`.github/workflows/release.yml`): run it from the Actions tab or push a `v*` tag, then publish the draft it creates. Installed copies find new versions through the `latest.json` file attached to each release.
+
+Updates are signed, so you need a signing key once:
+
+1. `npx tauri signer generate -w offbeat.key` creates `offbeat.key` (private, keep it safe and **never commit it**) and `offbeat.key.pub`.
+2. Put the contents of `offbeat.key.pub` in `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`.
+3. In the repo, go to **Settings → Secrets and variables → Actions** and add `TAURI_SIGNING_PRIVATE_KEY` (the contents of `offbeat.key`) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+4. To ship an update, raise `version` in `src-tauri/tauri.conf.json` and `package.json`, run the workflow and publish the release.
+
+For local `npm run tauri build`s, set the same two values as environment variables first.
+
 ## Connecting your Spotify account (optional)
 
 Adding playlists **by link** needs no account. To pick from your own playlists (including private ones):
@@ -213,6 +227,7 @@ src/                       React + TypeScript frontend
   albums.ts                album pages, full tracklists, artist genres
   stats.ts / recap.ts      listening stats and yearly recaps
   discord.ts               Discord Rich Presence
+  updater.ts               checking for and installing new versions
   theme.ts                 colorways
   components/              UI (Home, playlists, record player, recap stories, first-launch setup…)
 src-tauri/src/             Rust backend

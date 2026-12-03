@@ -74,6 +74,8 @@ export interface AppState {
   recapOpen: Recap | null;
   /** Tools still to download on first launch (null until checked). */
   toolsMissing: string[] | null;
+  /** A newer release is available (progress: null until installing, then 0..1). */
+  update: { version: string; notes: string; progress: number | null; dismissed: boolean } | null;
 }
 
 export const defaultSettings: Settings = {
@@ -141,6 +143,7 @@ export const useStore = create<AppState>(() => ({
   recaps: [],
   recapOpen: null,
   toolsMissing: null,
+  update: null,
 }));
 
 /** A song from the library, or a streamable one (Discover Weekly). */

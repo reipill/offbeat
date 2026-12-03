@@ -8,6 +8,7 @@ import { RecordView } from "./components/RecordView";
 import { TopSearch } from "./components/TopSearch";
 import { Titlebar } from "./components/Titlebar";
 import { ToolSetup } from "./components/ToolSetup";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { Dialogs } from "./components/Dialogs";
 import { HomeView } from "./components/HomeView";
 import { PlayerBar } from "./components/PlayerBar";
@@ -131,6 +132,7 @@ export default function App() {
       <RecordView />
       <RecapStories />
       <ContextMenu />
+      <UpdateBanner />
       <Toasts />
       <Tooltips />
     </div>
