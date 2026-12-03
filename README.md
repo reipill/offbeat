@@ -232,7 +232,7 @@ src-tauri/src/             Rust backend
 ## Known limits
 
 - The link reading function for importing playlists may break if the source website updates their embed.
-- Spotify's API only returns songs for playlists you own or collaborate on.
+- An external application's API only returns songs for playlists you own or collaborate on.
 - Genres for Daily Mixes and recaps come from Apple's public iTunes Search API, and full album tracklists from the same source.
 - Downloading from YouTube may be against YouTube's terms of service. Offbeat is meant as a **personal tool** for music you have the right to listen to. The use of yt-dlp is for the convenience of downloading user-owned music more efficiently.
 
