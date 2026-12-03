@@ -1,5 +1,5 @@
-// First-launch setup: downloads yt-dlp, FFmpeg and Deno into the app's own folder so nobody has
-// to install anything by hand. Tools already on the computer are used and skipped.
+// Launch setup: downloads FFmpeg into the app's own folder if it isn't on the computer, so nobody
+// has to install anything by hand. (yt-dlp and Deno are a one-click download in Settings.)
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 import { api, errText } from "../api";
@@ -64,7 +64,7 @@ export function ToolSetup() {
       <div className="setup-card">
         <img src="/icon.png" alt="" width={72} height={72} className="setup-icon" />
         <h1>Getting Offbeat ready</h1>
-        <p>Downloading a few free tools Offbeat uses for music. This happens once and takes about a minute.</p>
+        <p>Downloading FFmpeg, a free tool Offbeat uses to convert audio. This happens once and takes a few seconds.</p>
         <div className="setup-rows">
           {missing.map((t) => {
             const r = rows[t] ?? { state: "waiting", received: 0, total: null };

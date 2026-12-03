@@ -60,7 +60,7 @@ export function PlaylistArt({ p }: { p: Playlist }) {
       </div>
     );
   }
-  return <Cover url={p.coverUrl} seed={p.id} size={0} radius={6} className="fill" />;
+  return <Cover url={p.coverUrl} seed={p.id} size={0} radius={6} className="fill" crop={p.coverCrop} />;
 }
 
 export function PlaylistCard({ p, sub }: { p: Playlist; sub?: ReactNode }) {

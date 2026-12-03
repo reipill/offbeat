@@ -1,17 +1,13 @@
 // Discord Rich Presence: keeps the user's Discord status in step with what's playing.
 import { api } from "./api";
-import { effectiveMeta } from "./meta";
+import { effectiveMeta, trackDuration } from "./meta";
 import { get, getTrack, useStore } from "./store";
 
-/**
- * Put your Discord Application ID here to turn Rich Presence on for everyone who uses your build
- * (create one free at https://discord.com/developers/applications; the app's name is what shows
- * after "Listening to"). An ID entered in Settings overrides this.
- */
-export const DEFAULT_DISCORD_APP_ID = "";
+/** Offbeat's Discord application (its name is what shows after "Listening to"). */
+export const DISCORD_APP_ID = "1577902479666839652";
 
 export function discordAppId(): string {
-  return (get().settings.discordAppId || DEFAULT_DISCORD_APP_ID).trim();
+  return DISCORD_APP_ID;
 }
 
 let lastKey = "";
@@ -40,7 +36,7 @@ async function send() {
   }
   const m = effectiveMeta(t);
   const cover = m.coverUrl && /^https?:\/\//.test(m.coverUrl) ? m.coverUrl : "offbeat";
-  const durationMs = (s.player.duration || t.source.durationMs / 1000) * 1000;
+  const durationMs = (s.player.duration || trackDuration(t) / 1000) * 1000;
   const now = Date.now();
   const start = now - s.player.position * 1000;
   expectedStart = start;

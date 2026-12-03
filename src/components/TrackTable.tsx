@@ -1,5 +1,9 @@
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+
+const ROW_H = 56;
+const OVERSCAN = 12;
+const VIRTUALIZE_AFTER = 80;
 import {
   addToPlaylist,
   canRemoveEntry,
@@ -14,7 +18,7 @@ import {
   toggleIgnore,
 } from "../actions";
 import { Icon } from "../icons";
-import { effectiveMeta, formatDuration, isSynced } from "../meta";
+import { effectiveMeta, formatDuration, isSynced, trackDuration } from "../meta";
 import { addToQueue, currentTrackId, playList, toggle } from "../player";
 import { get, navigate, openMenu, set, toast, useStore, type MenuItem } from "../store";
 import { albumKeyOf } from "../albums";
@@ -153,6 +157,26 @@ export function buildMenu(ids: string[], playlist: Playlist | undefined, context
   return items;
 }
 
+/**
+ * When "go to what's playing" asked for a song, scrolls this table to it and highlights it
+ * briefly. `ready` changes when the rows load (album tracklists come in later).
+ */
+export function useFocusRow(ready?: unknown) {
+  const ref = useRef<HTMLDivElement>(null);
+  const focus = useStore((s) => s.focus);
+  useEffect(() => {
+    if (!focus || Date.now() - focus.at > 4000) return;
+    const el = ref.current?.querySelector<HTMLElement>(`[data-track-id="${CSS.escape(focus.id)}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.classList.remove("flash");
+    void el.offsetWidth;
+    el.classList.add("flash");
+    set({ focus: null });
+  }, [focus, ready]);
+  return ref;
+}
+
 export function TrackTable({ rows, playlist, contextId }: { rows: Row[]; playlist?: Playlist; contextId: string }) {
   const playingId = useStore((s) => s.player.queue[s.player.index]);
   const likedIds = useStore((s) => s.library.playlists.find((p) => p.id === "liked")?.entries);
@@ -162,6 +186,56 @@ export function TrackTable({ rows, playlist, contextId }: { rows: Row[]; playlis
   const [anchor, setAnchor] = useState<number | null>(null);
   const allIds = useMemo(() => rows.map((r) => r.track.id), [rows]);
   const synced = !!playlist && isSynced(playlist);
+  const tableRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  // Only the rows on screen (plus a margin) are rendered, so long lists like All Songs open instantly.
+  const virtual = rows.length > VIRTUALIZE_AFTER;
+  const [range, setRange] = useState<[number, number]>([0, Math.min(rows.length, 40)]);
+  const [flashId, setFlashId] = useState<string | null>(null);
+  const focus = useStore((s) => s.focus);
+
+  const scrollerOf = () => tableRef.current?.closest<HTMLElement>(".main-scroll") ?? null;
+  const bodyTopIn = (scroller: HTMLElement) =>
+    bodyRef.current!.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+
+  useLayoutEffect(() => {
+    if (!virtual) return;
+    const scroller = scrollerOf();
+    if (!scroller || !bodyRef.current) return;
+    let raf = 0;
+    const update = () => {
+      raf = 0;
+      const top = bodyTopIn(scroller);
+      const first = Math.max(0, Math.floor((scroller.scrollTop - top) / ROW_H) - OVERSCAN);
+      const last = Math.min(rows.length, Math.ceil((scroller.scrollTop - top + scroller.clientHeight) / ROW_H) + OVERSCAN);
+      setRange((r) => (r[0] === first && r[1] === last ? r : [first, Math.max(first, last)]));
+    };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(update);
+    };
+    update();
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    const ro = new ResizeObserver(onScroll);
+    ro.observe(scroller);
+    return () => {
+      scroller.removeEventListener("scroll", onScroll);
+      ro.disconnect();
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [virtual, rows.length]);
+
+  // "Go to what's playing": scroll to the song (it may not be rendered yet) and highlight it.
+  useEffect(() => {
+    if (!focus || Date.now() - focus.at > 4000) return;
+    const idx = rows.findIndex((r) => r.track.id === focus.id);
+    const scroller = scrollerOf();
+    if (idx < 0 || !scroller || !bodyRef.current) return;
+    scroller.scrollTo({ top: bodyTopIn(scroller) + idx * ROW_H - scroller.clientHeight / 2 + ROW_H / 2, behavior: "smooth" });
+    setFlashId(focus.id);
+    set({ focus: null });
+    const t = window.setTimeout(() => setFlashId(null), 1900);
+    return () => window.clearTimeout(t);
+  }, [focus, rows]);
 
   const select = (e: React.MouseEvent, i: number) => {
     const id = rows[i].track.id;
@@ -194,7 +268,7 @@ export function TrackTable({ rows, playlist, contextId }: { rows: Row[]; playlis
   }
 
   return (
-    <div className="track-table" role="grid">
+    <div className="track-table" role="grid" ref={tableRef}>
       <div className="track-row track-head">
         <span className="col-num">#</span>
         <span className="col-title">Title</span>
@@ -205,14 +279,20 @@ export function TrackTable({ rows, playlist, contextId }: { rows: Row[]; playlis
         </span>
         <span className="col-actions" />
       </div>
-      {rows.map(({ track: t, entry }, i) => {
+      <div
+        ref={bodyRef}
+        style={virtual ? { paddingTop: range[0] * ROW_H, paddingBottom: Math.max(0, rows.length - range[1]) * ROW_H } : undefined}
+      >
+      {(virtual ? rows.slice(range[0], range[1]) : rows).map(({ track: t, entry }, j) => {
+        const i = virtual ? range[0] + j : j;
         const m = effectiveMeta(t);
         const current = playingId === t.id;
         const sel = selected.has(t.id);
         return (
           <div
             key={t.id}
-            className={`track-row ${sel ? "selected" : ""} ${current ? "current" : ""} ${entry?.ignored ? "ignored" : ""}`}
+            data-track-id={t.id}
+            className={`track-row ${sel ? "selected" : ""} ${current ? "current" : ""} ${entry?.ignored ? "ignored" : ""} ${t.status !== "downloaded" ? "not-downloaded" : ""} ${flashId === t.id ? "flash" : ""}`}
             onClick={(e) => select(e, i)}
             onDoubleClick={() => play(t.id)}
             onContextMenu={(e) => {
@@ -273,7 +353,7 @@ export function TrackTable({ rows, playlist, contextId }: { rows: Row[]; playlis
             <span className="col-status">
               <StatusCell t={t} />
             </span>
-            <span className="col-dur">{formatDuration(t.source.durationMs)}</span>
+            <span className="col-dur">{formatDuration(trackDuration(t))}</span>
             <span className="col-actions">
               <button
                 className={`icon-btn heart-btn ${liked.has(t.id) ? "liked" : "hover-only"}`}
@@ -308,6 +388,7 @@ export function TrackTable({ rows, playlist, contextId }: { rows: Row[]; playlis
           </div>
         );
       })}
+      </div>
     </div>
   );
 }

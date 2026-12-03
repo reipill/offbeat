@@ -2,10 +2,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { libraryAlbums } from "../albums";
 import { Icon } from "../icons";
-import { effectiveMeta, formatDuration } from "../meta";
+import { effectiveMeta, formatDuration, trackDuration } from "../meta";
 import { playSingle } from "../player";
 import { navigate, useStore } from "../store";
 import { Cover } from "./common";
+import { matcher } from "../fuzzy";
 
 export function TopSearch() {
   const library = useStore((s) => s.library);
@@ -32,26 +33,32 @@ export function TopSearch() {
     };
   }, []);
 
-  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  // Forgiving matching: typos, missing apostrophes and accents are fine.
   const songs = useMemo(() => {
-    if (!words.length) return [];
+    const m = matcher(q);
+    if (!m) return [];
     return Object.values(library.tracks)
       .filter((t) => t.status === "downloaded" && t.filePath)
       .map((t) => {
-        const m = effectiveMeta(t);
-        const title = m.title.toLowerCase();
-        const hay = `${title} ${m.artists.join(" ")} ${m.album}`.toLowerCase();
-        if (!words.every((w) => hay.includes(w))) return null;
-        const score = (title.startsWith(words.join(" ")) ? 3 : 0) + (title.includes(words.join(" ")) ? 1 : 0);
-        return { t, m, score };
+        const meta = effectiveMeta(t);
+        const title = m(meta.title);
+        const all = m(`${meta.title} ${meta.artists.join(" ")} ${meta.album}`);
+        if (!all) return null;
+        return { t, m: meta, score: all + title * 1.5 };
       })
       .filter(Boolean)
       .sort((a, b) => b!.score - a!.score || a!.m.title.localeCompare(b!.m.title))
       .slice(0, 8) as { t: (typeof library.tracks)[string]; m: ReturnType<typeof effectiveMeta> }[];
   }, [q, library.tracks]);
   const albums = useMemo(() => {
-    if (!words.length) return [];
-    return [...libraryAlbums(library).values()].filter((a) => words.every((w) => `${a.name} ${a.artist}`.toLowerCase().includes(w))).slice(0, 3);
+    const m = matcher(q);
+    if (!m) return [];
+    return [...libraryAlbums(library).values()]
+      .map((a) => ({ a, score: m(`${a.name} ${a.artist}`) }))
+      .filter((x) => x.score > 0)
+      .sort((x, y) => y.score - x.score)
+      .slice(0, 3)
+      .map((x) => x.a);
   }, [q, library]);
 
   const total = songs.length + albums.length;
@@ -98,7 +105,7 @@ export function TopSearch() {
                 <strong>{m.title}</strong>
                 <small>{m.artists.join(", ")}</small>
               </div>
-              <span className="spot-dur">{formatDuration(t.source.durationMs)}</span>
+              <span className="spot-dur">{formatDuration(trackDuration(t))}</span>
               <span className="spot-add">
                 <Icon name="play" size={16} />
               </span>

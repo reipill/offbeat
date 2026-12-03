@@ -17,11 +17,15 @@ import {
   moveFolderToFolder,
   toggleFolder,
   cancelQueued,
+  desyncPlaylist,
+  toggleSaveAlbum,
+  addToPlaylist,
 } from "../actions";
+import { TRACK_DRAG } from "../nav";
 import { Icon } from "../icons";
 import { isSynced, playlistSubtitle, plural } from "../meta";
 import { get, navigate, openMenu, set, useStore, type MenuItem } from "../store";
-import type { Folder, Playlist } from "../types";
+import type { Folder, Playlist, SavedAlbum } from "../types";
 import { Cover, IconButton } from "./common";
 
 /** Every folder as "Parent / Child" labels, leaving out `exclude` and everything inside it. */
@@ -69,6 +73,12 @@ export function playlistMenuItems(p: Playlist): MenuItem[] {
   items.push({ label: "Add song", icon: "plus", onClick: () => set({ dialog: { kind: "addSong", playlistId: p.id } }) });
   items.push({ label: "Import music files", icon: "import", onClick: () => importMusic("files", p.id) });
   if (p.source.kind === "liked") return items;
+  items.push({ separator: true, label: "" });
+  if (isSynced(p)) {
+    items.push({ label: "De-sync from Spotify Playlist", icon: "unlink", onClick: () => desyncPlaylist(p.id) });
+  } else {
+    items.push({ label: "Sync with Spotify Playlist", icon: "sync", onClick: () => set({ dialog: { kind: "syncPlaylist", playlistId: p.id } }) });
+  }
   items.push({
     label: "Move to folder",
     icon: "folder",
@@ -96,7 +106,6 @@ export function createMenuItems(): MenuItem[] {
     { label: "Create playlist", icon: "note", onClick: () => createLocalPlaylist() },
     { label: "Create folder", icon: "folderPlus", onClick: () => createFolder() },
     { separator: true, label: "" },
-    { label: "Add playlist from Spotify", icon: "link", onClick: () => set({ dialog: { kind: "addPlaylist" } }) },
     { label: "Add a song", icon: "plus", onClick: () => set({ dialog: { kind: "addSong" } }) },
     { separator: true, label: "" },
     { label: "Import music files", icon: "import", onClick: () => importMusic("files") },
@@ -151,6 +160,15 @@ export function Sidebar() {
   const q = filter.trim().toLowerCase();
 
   const onDragOver = (e: React.DragEvent, id: string, kind: "playlist" | "folder") => {
+    if (!drag && e.dataTransfer.types.includes(TRACK_DRAG)) {
+      // The playing song dragged from the player: drop it on a playlist to add it.
+      if (kind !== "playlist") return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "copy";
+      if (hint?.id !== id || hint.where !== "into") setHint({ id, where: "into" });
+      return;
+    }
     if (!drag || drag.id === id) return;
     e.preventDefault();
     e.stopPropagation();
@@ -163,6 +181,12 @@ export function Sidebar() {
   const onDrop = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    const trackId = !drag ? e.dataTransfer.getData(TRACK_DRAG) : "";
+    if (trackId && hint) {
+      addToPlaylist(hint.id, [trackId]);
+      setHint(null);
+      return;
+    }
     if (drag && hint) {
       moveItem(drag, hint.where === "into" ? { into: hint.id } : hint.where === "before" ? { before: hint.id } : { after: hint.id });
     }
@@ -177,6 +201,9 @@ export function Sidebar() {
       setDrag({ kind, id });
     },
     onDragEnd: () => (setDrag(null), setHint(null)),
+    onDragLeave: (e: React.DragEvent) => {
+      if (!drag && hint?.id === id && !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setHint(null);
+    },
     onDragOver: (e: React.DragEvent) => onDragOver(e, id, kind),
     onDrop,
   });
@@ -206,7 +233,7 @@ export function Sidebar() {
         }}
         {...dragProps("playlist", p.id)}
       >
-        <Cover url={p.coverUrl} seed={p.id} size={48} />
+        <Cover url={p.coverUrl} seed={p.id} size={48} crop={p.coverCrop} />
         <div className="library-item-text">
           <span className="library-item-name">{p.name}</span>
           <span className="library-item-sub">
@@ -293,6 +320,27 @@ export function Sidebar() {
   };
 
   const top = groupItems(library, undefined);
+  const savedAlbums = [...(library.savedAlbums ?? [])].sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+  const albumRow = (a: SavedAlbum) => (
+    <button
+      key={`album-${a.key}`}
+      className={`library-item ${view.kind === "album" && view.key === a.key ? "active" : ""}`}
+      onClick={() => navigate({ kind: "album", key: a.key })}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        openMenu(e, [
+          { label: "Open album", icon: "note", onClick: () => navigate({ kind: "album", key: a.key }) },
+          { label: "Remove from Your Library", icon: "minus", onClick: () => toggleSaveAlbum(a) },
+        ]);
+      }}
+    >
+      <Cover url={a.cover} seed={a.key} size={48} />
+      <div className="library-item-text">
+        <span className="library-item-name">{a.name}</span>
+        <span className="library-item-sub">Album · {a.artist}</span>
+      </div>
+    </button>
+  );
 
   return (
     <aside className="sidebar">
@@ -301,7 +349,7 @@ export function Sidebar() {
           <Icon name="home" size={24} />
           <span>Home</span>
         </button>
-        <button className={`nav-item ${view.kind === "settings" ? "active" : ""}`} onClick={() => navigate({ kind: "settings" })}>
+        <button className={`nav-item ${view.kind === "settings" ? "active" : ""}`} data-tour="settings" onClick={() => navigate({ kind: "settings" })}>
           <Icon name="gear" size={24} />
           <span>Settings</span>
         </button>
@@ -316,7 +364,9 @@ export function Sidebar() {
           </button>
           <div className="library-actions">
             <IconButton icon="search" label="Filter playlists" onClick={() => setShowFilter((v) => !v)} active={showFilter} />
-            <IconButton icon="plus" label="Create or import" onClick={(e) => openMenu(e, createMenuItems())} />
+            <span data-tour="create">
+              <IconButton icon="plus" label="Create or import" onClick={(e) => openMenu(e, createMenuItems())} />
+            </span>
           </div>
         </header>
         {showFilter && (
@@ -328,6 +378,7 @@ export function Sidebar() {
 
         <div
           className="library-list"
+          data-tour="library"
           onDragOver={(e) => drag && (e.preventDefault(), hint && setHint(null))}
           onDrop={(e) => {
             e.preventDefault();
@@ -338,9 +389,10 @@ export function Sidebar() {
         >
           {liked && (!q || "liked songs".includes(q)) && (
             <button
-              className={`library-item pinned-item ${view.kind === "playlist" && view.id === liked.id ? "active" : ""}`}
-              onDragOver={(e) => drag && (e.preventDefault(), e.stopPropagation(), hint && setHint(null))}
-              onDrop={(e) => dropAtTop(e)}
+              className={`library-item pinned-item ${view.kind === "playlist" && view.id === liked.id ? "active" : ""} ${hintClass(liked.id)}`}
+              onDragOver={(e) => (drag ? (e.preventDefault(), e.stopPropagation(), hint && setHint(null)) : onDragOver(e, liked.id, "playlist"))}
+              onDragLeave={(e) => !drag && hint?.id === liked.id && !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node) && setHint(null)}
+              onDrop={(e) => (drag ? dropAtTop(e) : onDrop(e))}
               onClick={() => navigate({ kind: "playlist", id: liked.id })}
               onContextMenu={(e) => (e.preventDefault(), openMenu(e, playlistMenuItems(liked)))}
             >
@@ -375,16 +427,18 @@ export function Sidebar() {
 
           {top.map((x) => (x.kind === "folder" ? folderBlock(x.item as Folder) : playlistRow(x.item as Playlist)))}
 
+          {savedAlbums.filter((a) => !q || `${a.name} ${a.artist}`.toLowerCase().includes(q)).map(albumRow)}
+
           {top.length === 0 && (
             <div className="library-empty">
               <p className="library-empty-title">Create your first playlist</p>
-              <p>Make your own, add one from Spotify, or import music from your computer.</p>
+              <p>Make your own or import music from your computer. Right-click a playlist to sync it with a Spotify playlist.</p>
               <div className="library-empty-actions">
                 <button className="btn primary small" onClick={() => createLocalPlaylist()}>
                   Create playlist
                 </button>
-                <button className="btn outline small" onClick={() => set({ dialog: { kind: "addPlaylist" } })}>
-                  From Spotify
+                <button className="btn outline small" onClick={() => importMusic("files")}>
+                  Import music
                 </button>
               </div>
             </div>

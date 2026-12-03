@@ -83,12 +83,18 @@ export function forgetFrozenMixes() {
 }
 
 function fromFrozen(lib: Library, f: NonNullable<typeof frozen>): Mix[] {
+  // Songs only leave a mix if they're gone from the library; a song being re-downloaded stays.
   return f.mixes
     .map((m, i) => {
-      const ids = m.trackIds.filter((id) => lib.tracks[id]?.status === "downloaded" && lib.tracks[id]?.filePath);
+      const ids = m.trackIds.filter((id) => lib.tracks[id]);
       return describe(lib, i, m.label, ids);
     })
     .filter((m) => m.trackIds.length > 0);
+}
+
+/** Songs are being downloaded or imported right now. */
+function libraryBusy(lib: Library) {
+  return Object.values(lib.tracks).some((t) => ["queued", "searching", "downloading", "tagging"].includes(t.status));
 }
 
 function describe(lib: Library, i: number, label: string, ids: string[]): Mix {
@@ -126,6 +132,13 @@ export function dailyMixes(lib: Library = get().library, _genreVersion = 0): Mix
   if (mixCache && mixCache.key === day && mixCache.lib === lib) return mixCache.mixes;
   if (frozen?.day === day) {
     const mixes = fromFrozen(lib, frozen);
+    mixCache = { key: day, lib, mixes };
+    return mixes;
+  }
+  // Today's set is made once and then kept until tomorrow. While songs are still downloading,
+  // keep showing yesterday's set (or none) instead of rebuilding with every finished song.
+  if (libraryBusy(lib)) {
+    const mixes = frozen ? fromFrozen(lib, frozen) : [];
     mixCache = { key: day, lib, mixes };
     return mixes;
   }
@@ -242,7 +255,8 @@ export async function loadDiscover(force = false) {
     if (!force) {
       const cached = await api.cacheRead("discover", week.replace("-", "_")).catch(() => null);
       if (cached) {
-        setDiscover({ week, loading: false, items: JSON.parse(cached) });
+        const items: MatchCandidate[] = JSON.parse(cached);
+        setDiscover({ week, loading: false, items: get().settings.filterAiDiscover ? items.filter((c) => !looksAiMade(c)) : items });
         return;
       }
     }
@@ -254,6 +268,22 @@ export async function loadDiscover(force = false) {
   } catch (e) {
     setDiscover({ week, loading: false, items: [], error: errText(e) });
   }
+}
+
+/**
+ * Best-effort guess that a song was made with AI, from its title and channel. Catches the
+ * common labels ("AI cover", "Suno", "AI generated", channels named "... AI Music").
+ */
+function looksAiMade(c: MatchCandidate): boolean {
+  const text = `${c.title} ${c.channel ?? ""}`;
+  return (
+    /\b(suno|udio|riffusion|boomy|mubert|soundraw|aiva)\b/i.test(text) ||
+    /\bA\.?I\.?[\s-]*(generated|made|created|cover|covers|song|songs|music|version|remix|vocals?|voice|singer|band|artist|lofi|lo-fi)\b/i.test(text) ||
+    /\b(made|generated|created|produced|written|sung)\s+(with|by|using)\s+(an\s+)?(AI|A\.I\.|artificial intelligence)\b/i.test(text) ||
+    /\bartificial intelligence\b/i.test(text) ||
+    /[([]\s*A\.?I\.?\s*[)\]]/.test(c.title) ||
+    /\bAI\b/.test(c.channel ?? "")
+  );
 }
 
 async function buildDiscover(): Promise<MatchCandidate[]> {
@@ -311,6 +341,7 @@ async function buildDiscover(): Promise<MatchCandidate[]> {
       const st = trackFromYoutube(c);
       if (names.has(norm(st.title))) continue;
       if (/\b(full album|playlist|mix 20|1 hour|hour loop|compilation)\b/i.test(c.title)) continue;
+      if (settings.filterAiDiscover && looksAiMade(c)) continue;
       const a = norm(st.artists[0] ?? "");
       if ((artistCount.get(a) ?? 0) >= 3) continue;
       artistCount.set(a, (artistCount.get(a) ?? 0) + 1);

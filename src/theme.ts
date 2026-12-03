@@ -95,4 +95,7 @@ export function applyTheme(t: Theme) {
   root.setProperty("--highlight", accent);
   root.setProperty("--on-highlight", luminance(accent) > 0.35 ? "#000000" : "#ffffff");
   root.setProperty("color-scheme", light ? "light" : "dark");
+  // Hover and divider tints: white on dark themes, black on light ones.
+  root.setProperty("--ink", light ? "0,0,0" : "255,255,255");
+  document.documentElement.classList.toggle("light-theme", light);
 }

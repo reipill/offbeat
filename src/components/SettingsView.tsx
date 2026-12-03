@@ -1,19 +1,24 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { openPath } from "@tauri-apps/plugin-opener";
-import { useCallback, useEffect, useState } from "react";
-import { connectSpotify, disconnectSpotify, setMusicDir } from "../actions";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { connectSpotify, disconnectSpotify, installDownloadTools, refreshDlTools, setMusicDir } from "../actions";
+import { applyEq, eqResponse, EQ_FREQS, EQ_LABELS, EQ_PRESETS, EQ_RANGE } from "../audiograph";
+import { loadDiscover } from "../mixes";
 import { api, errText, type ToolsStatus } from "../api";
 import { pump } from "../downloads";
+import { refreshNormalize } from "../player";
 import { Icon } from "../icons";
-import { ask, set, toast, updateSettings, useStore } from "../store";
-import { forgetAnalysis } from "../analysis";
+import { ask, navigate, set, toast, updateSettings, useStore } from "../store";
+
+const navigateHome = () => navigate({ kind: "home" });
+import { onTempoProgress, recheckAllTempos, tempoProgress } from "../analysis";
 import { forgetLookups } from "../albums";
 import { forgetFrozenMixes } from "../mixes";
-import { DEFAULT_DISCORD_APP_ID, refreshDiscord } from "../discord";
+import { refreshDiscord } from "../discord";
 import { checkForUpdates, installUpdate } from "../updater";
 import { getVersion } from "@tauri-apps/api/app";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import type { AudioFormat, AudioQuality } from "../types";
+import type { AudioFormat, AudioQuality, Settings } from "../types";
 import { LyricsSettings } from "./LyricsSettings";
 import { ColorWheel, Toggle } from "./common";
 import { applyTheme } from "../theme";
@@ -86,17 +91,15 @@ function Appearance() {
 }
 
 const CACHES: { kind: string; label: string; hint: string; perSong?: boolean }[] = [
-  { kind: "analysis", label: "Tempo and loudness", hint: "BPM and the visualizer's loudness data.", perSong: true },
   { kind: "streams", label: "Streamed songs", hint: "Low-quality Discover Weekly previews. Deleted every week.", perSong: true },
   { kind: "mixes", label: "Daily Mixes", hint: "Today's mixes, so they stay the same until tomorrow. Clearing makes a new set." },
   { kind: "lyrics", label: "Lyrics", hint: "Lyrics fetched for songs." },
-  { kind: "artist", label: "Artist info", hint: "Bios and photos from Wikipedia." },
+  { kind: "artist", label: "Artist info", hint: "Bios and photos from TheAudioDB and Wikipedia." },
   { kind: "albums", label: "Album tracklists", hint: "Full tracklists for album pages." },
-  { kind: "discover", label: "Discover Weekly", hint: "This week's list. A new one is made when needed." },
+  { kind: "discover", label: "Discover Weekly", hint: "Clears weekly, no matter what." },
 ];
 const DATA: { name: string; label: string; hint: string; confirm?: string }[] = [
   { name: "genres", label: "Artist genres", hint: "Used for Daily Mixes and recaps. Looked up again over time." },
-  { name: "bpms", label: "Tempo list", hint: "Song tempos used for mood mixes." },
   { name: "stats", label: "Listening history", hint: "Minutes per song, recently played. Recaps are built from this.", confirm: "This deletes your listening history. Recently played, Jump back in and future recaps start over. Recaps you already have are kept." },
   { name: "recaps", label: "Saved recaps", hint: "Every recap, including past years.", confirm: "This deletes every saved recap, including past years. It can't be undone." },
 ];
@@ -109,7 +112,6 @@ function size(bytes: number) {
 
 /** Everything the app saves on its own, with sizes and a way to clear each one. */
 function SavedData() {
-  const days = useStore((s) => s.settings.cacheDays);
   const [caches, setCaches] = useState<Record<string, { files: number; bytes: number }>>({});
   const [files, setFiles] = useState<Record<string, number>>({});
   const refresh = useCallback(() => {
@@ -120,7 +122,6 @@ function SavedData() {
 
   const clearCache = async (kind: string) => {
     await api.cacheClear(kind).catch((e) => toast(errText(e), "error"));
-    if (kind === "analysis") forgetAnalysis();
     if (kind === "albums") forgetLookups("albums");
     if (kind === "mixes") forgetFrozenMixes();
     refresh();
@@ -134,7 +135,6 @@ function SavedData() {
     if (name === "stats") set({ stats: { version: 1, years: {}, recent: [] } });
     if (name === "recaps") set({ recaps: [] });
     if (name === "genres") forgetLookups("genres");
-    if (name === "bpms") forgetAnalysis();
     refresh();
   };
   const clearAll = async () => {
@@ -148,15 +148,6 @@ function SavedData() {
     <section className="settings-section">
       <h2>Saved data and cache</h2>
       <p className="settings-note">Things Offbeat saves by itself to be faster. All of it can be cleared and is rebuilt when needed. Your library, playlists, settings and music files aren't affected.</p>
-      <Row label="Remove unused song data after" hint="Tempo data and streamed songs you haven't played in this long are deleted automatically (Discover Weekly previews are deleted every week regardless).">
-        <select value={days} onChange={(e) => updateSettings({ cacheDays: Number(e.target.value) })}>
-          {[14, 30, 60, 90, 180, 365].map((d) => (
-            <option key={d} value={d}>
-              {d} days
-            </option>
-          ))}
-        </select>
-      </Row>
       <div className="cache-list">
         {CACHES.map((c) => (
           <div key={c.kind} className="cache-row">
@@ -224,6 +215,11 @@ function AboutSettings() {
           </button>
         )}
       </Row>
+      <Row label="Walkthrough" hint="The quick tour from your first launch.">
+        <button className="btn outline small" onClick={() => (navigateHome(), set({ tutorialOpen: true }))}>
+          Show again
+        </button>
+      </Row>
       <Row label="Source code" hint="github.com/reipill/offbeat">
         <button className="btn plain small" onClick={() => openUrl("https://github.com/reipill/offbeat")}>
           <Icon name="external" size={14} /> Open on GitHub
@@ -233,49 +229,379 @@ function AboutSettings() {
   );
 }
 
-function DiscordSettings() {
-  const enabled = useStore((s) => s.settings.discordEnabled);
-  const appId = useStore((s) => s.settings.discordAppId);
-  const [draft, setDraft] = useState(appId);
-  const builtIn = !!DEFAULT_DISCORD_APP_ID;
+/** A custom checkbox: a rounded box that fills with the theme color and draws its tick. */
+export function Checkbox({ checked, onChange, disabled, label }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; label?: string }) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      className={`checkbox ${checked ? "on" : ""}`}
+      onClick={(e) => (e.preventDefault(), e.stopPropagation(), onChange(!checked))}
+    >
+      <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden>
+        <path d="M5 12.5l4.5 4.5L19 7.5" />
+      </svg>
+    </button>
+  );
+}
+
+function CheckRow({ checked, onChange, label, hint, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string; disabled?: boolean }) {
+  return (
+    <div className={`check-line ${disabled ? "disabled" : ""}`} onClick={() => !disabled && onChange(!checked)} role="presentation">
+      <Checkbox checked={checked} onChange={onChange} disabled={disabled} label={label} />
+      <div className="check-line-text">
+        <span>{label}</span>
+        {hint && <small>{hint}</small>}
+      </div>
+    </div>
+  );
+}
+
+/** Measure song tempos again (they're found automatically after downloads and imports). */
+function TempoSettings() {
+  const [, force] = useState(0);
+  useEffect(() => onTempoProgress(() => force((v) => v + 1)) as () => void, []);
+  const p = tempoProgress();
+  const missing = useStore((s) => Object.values(s.library.tracks).filter((t) => t.status === "downloaded" && t.filePath && !t.bpm && !t.bpmNone).length);
+  const running = p.active && p.total > 0 && p.done < p.total;
   return (
     <section className="settings-section">
-      <h2>Discord</h2>
-      <Row label="Show what you're listening to" hint="Shows the song, artist, album art and a progress bar on your Discord profile while Discord is open.">
-        <Toggle
-          checked={enabled}
-          onChange={(v) => {
-            updateSettings({ discordEnabled: v });
-            refreshDiscord();
-          }}
-          label="Discord Rich Presence"
-        />
-      </Row>
+      <h2>Song tempos</h2>
       <Row
-        label="Discord Application ID"
+        label="Tempos (BPM)"
         hint={
-          builtIn
-            ? "Optional. This build already has one; enter another to use your own app's name and images."
-            : "Needed once: create an application at discord.com/developers/applications (its name is what appears after \"Listening to\"), then paste its Application ID here."
+          running
+            ? `Checking ${p.done.toLocaleString()} of ${p.total.toLocaleString()} songs…`
+            : missing
+              ? `Every song's BPM is found automatically and saved in its details and file tags. ${missing.toLocaleString()} still to measure in the background.`
+              : "Every song's BPM (and loudness, for Normalize volume) is found automatically and saved in its details and file tags. Used for DJ transitions, mood mixes and the record player."
         }
       >
-        <input
-          className="text-input"
-          value={draft}
-          placeholder={builtIn ? "Built in" : "e.g. 1234567890123456789"}
-          onChange={(e) => setDraft(e.target.value.replace(/[^0-9]/g, ""))}
-          onBlur={() => {
-            if (draft !== appId) {
-              updateSettings({ discordAppId: draft });
-              refreshDiscord();
-            }
-          }}
-        />
+        <button className="btn outline small" disabled={running} onClick={() => recheckAllTempos()}>
+          {running ? <Icon name="spinner" size={14} /> : <Icon name="reset" size={14} />}
+          {running ? "Checking" : "Re-check tempos for all songs"}
+        </button>
       </Row>
-      <p className="settings-note">
-        Album art shows for songs with an online cover. To show the Offbeat icon for the rest, upload it in your Discord application under Rich Presence → Art Assets with the name
-        <code> offbeat</code> (optionally also <code>play</code> and <code>pause</code> badges).
-      </p>
+      {running && (
+        <div className="setup-bar tempo-bar">
+          <i style={{ width: `${(p.done / Math.max(1, p.total)) * 100}%` }} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** A vertical custom slider for the equalizer (drag, scroll, arrow keys; double-click resets). */
+function VSlider({ value, min, max, step, disabled, onChange, label }: { value: number; min: number; max: number; step: number; disabled?: boolean; onChange: (v: number) => void; label: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState(false);
+  const pct = (value - min) / (max - min);
+  const zero = (0 - min) / (max - min);
+  const at = (clientY: number) => {
+    const r = ref.current!.getBoundingClientRect();
+    const p = 1 - Math.min(1, Math.max(0, (clientY - r.top) / r.height));
+    return Math.round((min + p * (max - min)) / step) * step;
+  };
+  const set = (v: number) => {
+    const c = Math.min(max, Math.max(min, Math.round(v / step) * step));
+    if (c !== value) onChange(c);
+  };
+  return (
+    <div
+      ref={ref}
+      className={`vslider ${drag ? "dragging" : ""} ${disabled ? "disabled" : ""}`}
+      role="slider"
+      aria-label={label}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuenow={value}
+      tabIndex={disabled ? -1 : 0}
+      onPointerDown={(e) => {
+        if (disabled) return;
+        (e.target as Element).setPointerCapture(e.pointerId);
+        setDrag(true);
+        set(at(e.clientY));
+      }}
+      onPointerMove={(e) => drag && set(at(e.clientY))}
+      onPointerUp={() => setDrag(false)}
+      onDoubleClick={() => !disabled && onChange(0)}
+      onWheel={(e) => !disabled && set(value + (e.deltaY < 0 ? step : -step))}
+      onKeyDown={(e) => {
+        if (disabled) return;
+        if (e.key === "ArrowUp" || e.key === "ArrowRight") (e.preventDefault(), set(value + step));
+        if (e.key === "ArrowDown" || e.key === "ArrowLeft") (e.preventDefault(), set(value - step));
+      }}
+    >
+      <div className="vslider-groove">
+        <div className="vslider-zero" style={{ bottom: `${zero * 100}%` }} />
+        <div
+          className="vslider-fill"
+          style={value >= 0 ? { bottom: `${zero * 100}%`, height: `${(pct - zero) * 100}%` } : { bottom: `${pct * 100}%`, height: `${(zero - pct) * 100}%` }}
+        />
+      </div>
+      <div className="vslider-knob" style={{ bottom: `${pct * 100}%` }} />
+    </div>
+  );
+}
+
+/**
+ * A notched slider: one tick per step, a filled groove, and a knob that shows its value in a
+ * bubble while you drag. Arrow keys work too.
+ */
+function StepSlider({ min, max, value, onChange, disabled, unit = "" }: { min: number; max: number; value: number; onChange: (v: number) => void; disabled?: boolean; unit?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState(false);
+  const steps = max - min;
+  const pct = ((value - min) / steps) * 100;
+  const at = (clientX: number) => {
+    const r = ref.current!.getBoundingClientRect();
+    return Math.round(min + Math.min(1, Math.max(0, (clientX - r.left) / r.width)) * steps);
+  };
+  const pick = (v: number) => v !== value && onChange(Math.min(max, Math.max(min, v)));
+  return (
+    <div
+      ref={ref}
+      className={`step-slider ${drag ? "dragging" : ""} ${disabled ? "disabled" : ""}`}
+      role="slider"
+      tabIndex={disabled ? -1 : 0}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuenow={value}
+      onKeyDown={(e) => {
+        if (disabled) return;
+        if (e.key === "ArrowRight" || e.key === "ArrowUp") (e.preventDefault(), pick(value + 1));
+        if (e.key === "ArrowLeft" || e.key === "ArrowDown") (e.preventDefault(), pick(value - 1));
+      }}
+      onPointerDown={(e) => {
+        if (disabled) return;
+        (e.target as Element).setPointerCapture(e.pointerId);
+        setDrag(true);
+        pick(at(e.clientX));
+      }}
+      onPointerMove={(e) => drag && pick(at(e.clientX))}
+      onPointerUp={() => setDrag(false)}
+    >
+      <div className="step-groove">
+        <div className="step-fill" style={{ width: `${pct}%` }} />
+      </div>
+      <div className="step-ticks">
+        {Array.from({ length: steps + 1 }, (_, i) => (
+          <i key={i} className={min + i <= value ? "on" : ""} style={{ left: `${(i / steps) * 100}%` }} />
+        ))}
+      </div>
+      <div className="step-knob" style={{ left: `${pct}%` }}>
+        <span className="step-bubble">
+          {value}
+          {unit}
+        </span>
+      </div>
+      <div className="step-labels">
+        <span>
+          {min}
+          {unit}
+        </span>
+        <span>
+          {max}
+          {unit}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function PlaybackSettings() {
+  const s = useStore((st) => st.settings);
+  return (
+    <section className="settings-section">
+      <h2>Playback</h2>
+      <Row label="Crossfade" hint="Blends the end of each song into the start of the next.">
+        <Toggle checked={s.crossfade} onChange={(v) => updateSettings({ crossfade: v })} label="Crossfade" />
+      </Row>
+      <div className={`settings-sub ${s.crossfade ? "" : "off"}`}>
+        <Row
+          label="Style"
+          hint={
+            s.crossfadeStyle === "dj"
+              ? "Like a DJ: songs with matching tempos are beat-matched and blended; others get a quick tape slowdown and spin-up. Skipping slows the song down into the next one."
+              : "A plain fade from one song into the next."
+          }
+        >
+          <div className="seg">
+            <button className={s.crossfadeStyle === "dj" ? "on" : ""} disabled={!s.crossfade} onClick={() => updateSettings({ crossfadeStyle: "dj" })}>
+              DJ mix
+            </button>
+            <button className={s.crossfadeStyle === "smooth" ? "on" : ""} disabled={!s.crossfade} onClick={() => updateSettings({ crossfadeStyle: "smooth" })}>
+              Smooth fade
+            </button>
+          </div>
+        </Row>
+        <Row label="Crossfade length" hint={`${s.crossfadeSec} second${s.crossfadeSec === 1 ? "" : "s"}`}>
+          <StepSlider min={1} max={12} value={s.crossfadeSec} disabled={!s.crossfade} unit="s" onChange={(v) => updateSettings({ crossfadeSec: v })} />
+        </Row>
+        <CheckRow
+          checked={s.crossfadeSkipAlbums}
+          onChange={(v) => updateSettings({ crossfadeSkipAlbums: v })}
+          label="Disable crossfade during album playback"
+          hint="Albums often flow from one track into the next on purpose. Playlists and mixes still crossfade."
+          disabled={!s.crossfade}
+        />
+      </div>
+      <CheckRow
+        checked={s.normalize}
+        onChange={(v) => {
+          updateSettings({ normalize: v });
+          refreshNormalize();
+        }}
+        label="Normalize volume"
+        hint="Plays every song at about the same loudness, so quiet and loud songs don't make you reach for the volume."
+      />
+      <CheckRow
+        checked={s.discordEnabled}
+        onChange={(v) => {
+          updateSettings({ discordEnabled: v });
+          refreshDiscord();
+        }}
+        label="Enable Discord Rich Presence"
+        hint="Shows what you're listening to on your Discord profile while Discord is open."
+      />
+    </section>
+  );
+}
+
+const CURVE_POINTS = 160;
+const curveFreqs = new Float32Array(Array.from({ length: CURVE_POINTS }, (_, i) => 20 * Math.pow(20000 / 20, i / (CURVE_POINTS - 1))));
+
+function EqCurve({ settings }: { settings: Pick<Settings, "eqEnabled" | "eqBands" | "eqPreamp"> }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const c = ref.current;
+    if (!c) return;
+    const dpr = window.devicePixelRatio || 1;
+    const W = c.clientWidth;
+    const H = c.clientHeight;
+    c.width = W * dpr;
+    c.height = H * dpr;
+    const ctx = c.getContext("2d")!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const css = getComputedStyle(document.documentElement);
+    const accent = css.getPropertyValue("--accent").trim() || "#e8302a";
+    const line = css.getPropertyValue("--line").trim() || "#333";
+    const yOf = (db: number) => H / 2 - (db / (EQ_RANGE * 1.25)) * (H / 2);
+    ctx.strokeStyle = line;
+    ctx.lineWidth = 1;
+    for (const db of [-12, -6, 0, 6, 12]) {
+      ctx.globalAlpha = db === 0 ? 0.9 : 0.4;
+      ctx.beginPath();
+      ctx.moveTo(0, yOf(db));
+      ctx.lineTo(W, yOf(db));
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    const resp = eqResponse(settings, curveFreqs);
+    const pts = Array.from(resp, (db, i) => [(i / (CURVE_POINTS - 1)) * W, yOf(settings.eqEnabled ? db : 0)] as const);
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, accent + "66");
+    grad.addColorStop(1, accent + "00");
+    ctx.beginPath();
+    ctx.moveTo(0, H / 2);
+    pts.forEach(([x, y]) => ctx.lineTo(x, y));
+    ctx.lineTo(W, H / 2);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.strokeStyle = settings.eqEnabled ? accent : line;
+    ctx.lineWidth = 2.5;
+    ctx.lineJoin = "round";
+    ctx.stroke();
+  }, [settings.eqEnabled, settings.eqBands, settings.eqPreamp]);
+  return <canvas ref={ref} className="eq-curve" />;
+}
+
+function EqBand({ label, value, disabled, onChange }: { label: string; value: number; disabled: boolean; onChange: (v: number) => void }) {
+  return (
+    <div className={`eq-band ${disabled ? "off" : ""}`}>
+      <span className="eq-db">{value > 0 ? `+${value}` : value}</span>
+      <VSlider value={value} min={-EQ_RANGE} max={EQ_RANGE} step={0.5} disabled={disabled} onChange={onChange} label={`${label} Hz`} />
+      <span className="eq-freq">{label}</span>
+    </div>
+  );
+}
+
+function EqSettings() {
+  const s = useStore((st) => st.settings);
+  const set = (patch: Partial<Settings>) => {
+    updateSettings(patch);
+    applyEq({ ...s, ...patch });
+  };
+  const choose = (id: string) => {
+    const p = EQ_PRESETS.find((x) => x.id === id);
+    if (p) set({ eqPreset: id, eqBands: [...p.bands], eqPreamp: p.preamp ?? 0, eqEnabled: true });
+  };
+  const preset = EQ_PRESETS.find((p) => p.id === s.eqPreset);
+  return (
+    <section className="settings-section">
+      <h2>Equalizer</h2>
+      <Row label="Equalizer" hint="Shape the sound with 10 bands, or start from a preset. Double-click a slider to reset it.">
+        <Toggle checked={s.eqEnabled} onChange={(v) => set({ eqEnabled: v })} label="Equalizer" />
+      </Row>
+      <div className="eq-presets">
+        {EQ_PRESETS.map((p) => (
+          <button key={p.id} className={`chip ${s.eqPreset === p.id ? "on" : ""}`} onClick={() => choose(p.id)}>
+            {p.name}
+          </button>
+        ))}
+        <span className={`chip static ${s.eqPreset === "custom" ? "on" : ""}`}>Custom</span>
+      </div>
+      <div className={`eq-panel ${s.eqEnabled ? "" : "off"}`}>
+        <EqCurve settings={s} />
+        <div className="eq-bands">
+          <EqBand label="Pre" value={s.eqPreamp} disabled={!s.eqEnabled} onChange={(v) => set({ eqPreamp: v, eqPreset: "custom" })} />
+          <span className="eq-sep" />
+          {EQ_FREQS.map((_, i) => (
+            <EqBand
+              key={i}
+              label={EQ_LABELS[i]}
+              value={s.eqBands[i] ?? 0}
+              disabled={!s.eqEnabled}
+              onChange={(v) => {
+                const bands = [...s.eqBands];
+                bands[i] = v;
+                set({ eqBands: bands, eqPreset: "custom" });
+              }}
+            />
+          ))}
+        </div>
+      </div>
+      <div className="settings-actions">
+        <span className="settings-note inline">{s.eqEnabled ? (preset ? `Preset: ${preset.name}` : "Custom") : "Off"}</span>
+        <button className="btn outline small" onClick={() => choose("flat")}>
+          <Icon name="reset" size={14} /> Reset to flat
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function DiscoverSettings() {
+  const filter = useStore((st) => st.settings.filterAiDiscover);
+  return (
+    <section className="settings-section">
+      <h2>Discover Weekly</h2>
+      <CheckRow
+        checked={filter}
+        onChange={(v) => {
+          updateSettings({ filterAiDiscover: v });
+          loadDiscover();
+        }}
+        label="Filter AI songs from Discover Weekly"
+        hint="Our algorithm will try its best to filter out songs made with AI from your Discover Weekly."
+      />
     </section>
   );
 }
@@ -334,7 +660,60 @@ function ToolRow({ name, info, hint, children }: { name: string; info?: { path?:
   );
 }
 
+/** yt-dlp + Deno as one download, with a progress bar. */
+function DownloadToolsCard({ tools, onDone }: { tools: ToolsStatus | null; onDone: () => void }) {
+  const progress = useStore((st) => st.toolInstall);
+  const ready = !!tools?.ytDlp.path && !!tools?.deno.path;
+  const managed = !!tools?.ytDlp.managed || !!tools?.deno.managed;
+  const busy = !!progress && !progress.error;
+  const pct = progress?.stage === "unpacking" || progress?.stage === "done" ? 100 : progress?.total ? Math.min(100, (progress.received / progress.total) * 100) : 0;
+  const run = async (reinstall: boolean) => {
+    await installDownloadTools(reinstall);
+    onDone();
+  };
+  return (
+    <div className={`dl-tools ${ready ? "ready" : ""}`}>
+      <div className="dl-tools-icon">
+        <Icon name={ready ? "checkCircle" : "download"} size={22} />
+      </div>
+      <div className="dl-tools-body">
+        <strong>{ready ? "Download tools are ready" : "Download tools"}</strong>
+        <small>
+          {progress?.error
+            ? `Couldn't download: ${progress.error}`
+            : busy
+              ? `${progress!.tool === "deno" ? "Deno" : "yt-dlp"}: ${progress!.stage === "unpacking" ? "unpacking…" : progress!.total ? `${(progress!.received / 1048576).toFixed(1)} of ${(progress!.total / 1048576).toFixed(1)} MB` : "starting…"}`
+              : ready
+                ? "yt-dlp and Deno are installed. Songs can download and stream."
+                : "yt-dlp and Deno, in one click (about 60 MB). Needed to download and stream songs."}
+        </small>
+        {busy && (
+          <div className="setup-bar">
+            <i style={{ width: `${pct}%` }} />
+          </div>
+        )}
+      </div>
+      {ready ? (
+        managed && (
+          <button className="btn plain small" disabled={busy} onClick={() => run(true)}>
+            Reinstall
+          </button>
+        )
+      ) : (
+        <button className="btn primary small" disabled={busy} onClick={() => run(false)}>
+          {busy ? <Icon name="spinner" size={14} /> : <Icon name="download" size={14} />}
+          {busy ? "Downloading" : progress?.error ? "Try again" : "Download tools"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** The Settings tab you were on, kept while the app is open. */
+let lastTab = "general";
+
 export function SettingsView() {
+  const [tab, setTab] = useState(lastTab);
   const settings = useStore((s) => s.settings);
   const paths = useStore((s) => s.paths);
   const auth = useStore((s) => s.auth);
@@ -344,7 +723,7 @@ export function SettingsView() {
   const os = paths?.os;
 
   const refreshTools = useCallback(() => {
-    api.toolsStatus(settings.ytDlpPath, settings.ffmpegPath).then(setTools).catch(() => setTools(null));
+    refreshDlTools().then((t) => setTools(t ?? null));
   }, [settings.ytDlpPath, settings.ffmpegPath]);
   useEffect(refreshTools, [refreshTools]);
 
@@ -366,12 +745,40 @@ export function SettingsView() {
   const denoHint =
     os === "windows" ? "Install with: winget install DenoLand.Deno" : os === "macos" ? "Install with: brew install deno" : "Install from deno.com";
 
-  return (
-    <div className="view settings">
-      <h1 className="settings-title">Settings</h1>
-
-      <Appearance />
-
+  const tabs: { id: string; label: string; icon: string; body: React.ReactNode }[] = [
+    {
+      id: "general",
+      label: "General",
+      icon: "palette",
+      body: (
+        <>
+          <Appearance />
+      <section className="settings-section">
+        <h2>Now Playing panel</h2>
+        <Row label="Show artist info" hint="Shows a short bio and photo of the playing artist, from TheAudioDB (or Wikipedia when TheAudioDB doesn't have them).">
+          <Toggle checked={settings.artistInfo} onChange={(v) => updateSettings({ artistInfo: v })} label="Artist info" />
+        </Row>
+      </section>
+        </>
+      ),
+    },
+    {
+      id: "playback",
+      label: "Playback",
+      icon: "vinyl",
+      body: (
+        <>
+          <PlaybackSettings />
+          <EqSettings />
+        </>
+      ),
+    },
+    {
+      id: "library",
+      label: "Library & downloads",
+      icon: "download",
+      body: (
+        <>
       <section className="settings-section">
         <h2>Storage</h2>
         <Row label="Music folder" hint="Where downloaded songs are saved.">
@@ -398,7 +805,6 @@ export function SettingsView() {
           </div>
         </Row>
       </section>
-
       <section className="settings-section">
         <h2>Downloads</h2>
         <p className="settings-note">Songs only download for playlists whose Download toggle is on, or when you download a song yourself.</p>
@@ -442,31 +848,15 @@ export function SettingsView() {
           </select>
         </Row>
       </section>
-
-      <DiscordSettings />
-
-      <SavedData />
-
-      <LyricsSettings />
-
-      <section className="settings-section">
-        <h2>Now Playing panel</h2>
-        <Row label="Show artist info" hint="Fetches a short bio and photo from Wikipedia for the playing artist.">
-          <Toggle checked={settings.artistInfo} onChange={(v) => updateSettings({ artistInfo: v })} label="Artist info" />
-        </Row>
-      </section>
-
+          <TempoSettings />
       <section className="settings-section">
         <h2>Tools</h2>
         <p className="settings-note">
-          Offbeat uses yt-dlp to find and download audio, FFmpeg to convert it, and Deno, which yt-dlp needs for YouTube. They're downloaded into Offbeat's own folder
-          automatically, and yt-dlp keeps itself up to date. Ones already installed on your computer are used instead.
+          Offbeat uses yt-dlp to find and download songs and Deno, which yt-dlp needs for YouTube. FFmpeg (for converting audio) is set up automatically when Offbeat
+          starts. Everything goes into Offbeat's own folder, and yt-dlp keeps itself up to date. Tools already installed on your computer are used instead.
         </p>
-        <ToolRow name="yt-dlp" info={tools?.ytDlp} hint="Not found. Download it with the button.">
-          <button className="btn outline small" disabled={!!busy} onClick={() => run("yt", () => api.installTool("yt-dlp"), "yt-dlp installed")}>
-            {busy === "yt" ? <Icon name="spinner" size={14} /> : null}
-            {tools?.ytDlp.path ? "Reinstall" : "Download"}
-          </button>
+        <DownloadToolsCard tools={tools} onDone={refreshTools} />
+        <ToolRow name="yt-dlp" info={tools?.ytDlp} hint="Not installed. Use Download tools above.">
           {tools?.ytDlp.path && (
             <button
               className="btn plain small"
@@ -478,19 +868,12 @@ export function SettingsView() {
             </button>
           )}
         </ToolRow>
+        <ToolRow name="Deno" info={tools?.deno} hint={`Not installed. Use Download tools above (or ${denoHint.charAt(0).toLowerCase()}${denoHint.slice(1)}).`} />
         <ToolRow name="FFmpeg" info={tools?.ffmpeg} hint={`Not found. Download it with the button (or ${ffmpegHint.charAt(0).toLowerCase()}${ffmpegHint.slice(1)}).`}>
           {(!tools?.ffmpeg.path || tools.ffmpeg.managed) && (
             <button className="btn outline small" disabled={!!busy} onClick={() => run("ff", () => api.installTool("ffmpeg"), "FFmpeg installed")}>
               {busy === "ff" ? <Icon name="spinner" size={14} /> : null}
               {tools?.ffmpeg.path ? "Reinstall" : "Download"}
-            </button>
-          )}
-        </ToolRow>
-        <ToolRow name="Deno" info={tools?.deno} hint={`Not found. Download it with the button (or ${denoHint.charAt(0).toLowerCase()}${denoHint.slice(1)}).`}>
-          {(!tools?.deno.path || tools.deno.managed) && (
-            <button className="btn outline small" disabled={!!busy} onClick={() => run("de", () => api.installTool("deno"), "Deno installed")}>
-              {busy === "de" ? <Icon name="spinner" size={14} /> : null}
-              {tools?.deno.path ? "Reinstall" : "Download"}
             </button>
           )}
         </ToolRow>
@@ -504,11 +887,30 @@ export function SettingsView() {
           </Row>
         </details>
       </section>
-
+        </>
+      ),
+    },
+    {
+      id: "discover",
+      label: "Discover & lyrics",
+      icon: "sparkle",
+      body: (
+        <>
+          <DiscoverSettings />
+          <LyricsSettings />
+        </>
+      ),
+    },
+    {
+      id: "spotify",
+      label: "Connected Apps",
+      icon: "link",
+      body: (
+        <>
       <section className="settings-section">
         <h2>Spotify account</h2>
         <p className="settings-note">
-          Optional. Playlist links work without it. Connecting lets you sync your private playlists. It needs a free Spotify developer app (the app owner needs Premium).
+          Optional. Connecting lets you sync your private playlists. It needs a free Spotify developer app (the app owner needs Premium).
         </p>
         {auth.connected ? (
           <div className="account-box">
@@ -550,10 +952,48 @@ export function SettingsView() {
           </>
         )}
       </section>
+        </>
+      ),
+    },
+    { id: "data", label: "Saved data", icon: "folder", body: <SavedData /> },
+    {
+      id: "about",
+      label: "About",
+      icon: "note",
+      body: (
+        <>
+          <AboutSettings />
+          <DeveloperSettings />
+        </>
+      ),
+    },
+  ];
+  const active = tabs.find((t) => t.id === tab) ?? tabs[0];
 
-      <AboutSettings />
-
-      <DeveloperSettings />
+  return (
+    <div className="view settings">
+      <h1 className="settings-title">Settings</h1>
+      <div className="settings-layout">
+        <nav className="settings-nav">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              className={`settings-nav-item ${t.id === active.id ? "active" : ""}`}
+              onClick={() => {
+                setTab(t.id);
+                lastTab = t.id;
+                document.querySelector(".main-scroll")?.scrollTo({ top: 0 });
+              }}
+            >
+              <Icon name={t.icon} size={18} />
+              <span>{t.label}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="settings-pane" key={active.id}>
+          {active.body}
+        </div>
+      </div>
     </div>
   );
 }

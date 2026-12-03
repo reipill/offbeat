@@ -2,13 +2,17 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useMemo, useState } from "react";
 import { downloadMissing, resync, setPlaylistDownload } from "../actions";
 import { Icon } from "../icons";
-import { cleanDescription, effectiveMeta, formatLongDuration, isSynced, plural, sourceUrl, timeAgo } from "../meta";
+import { cleanDescription, effectiveMeta, formatLongDuration, isSynced, plural, sourceUrl, timeAgo, trackDuration } from "../meta";
 import { playList, toggle } from "../player";
 import { openMenu, set, useStore } from "../store";
 import type { Playlist } from "../types";
-import { Cover, IconButton, usePlaylistColor } from "./common";
+import { Cover, CroppedImage, IconButton, usePlaylistColor } from "./common";
+import type { Crop } from "../types";
 import { playlistMenuItems } from "./Sidebar";
 import { TrackTable, type Row } from "./TrackTable";
+import { openPhotoAlbum } from "./PhotoAlbum";
+
+const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 
 function matches(r: Row, q: string) {
   if (!q) return true;
@@ -25,7 +29,11 @@ export function Header({
   cover,
   color,
   onEdit,
+  banner,
+  bannerCrop,
 }: {
+  banner?: string;
+  bannerCrop?: Crop;
   kind: string;
   badge?: React.ReactNode;
   title: string;
@@ -36,7 +44,12 @@ export function Header({
   onEdit?: () => void;
 }) {
   return (
-    <header className="view-header" style={{ ["--header" as any]: color }}>
+    <header className={`view-header ${banner ? "has-banner" : ""}`} style={{ ["--header" as any]: color }}>
+      {banner && (
+        <div className="header-banner">
+          <CroppedImage url={banner} crop={bannerCrop} />
+        </div>
+      )}
       <div className={`header-cover-wrap ${onEdit ? "editable" : ""}`} onClick={onEdit} title={onEdit ? "Edit details" : undefined}>
         {cover}
         {onEdit && (
@@ -103,6 +116,9 @@ function ActionBar({ rows, contextId, playlist }: { rows: Row[]; contextId: stri
           onClick={() => resync(playlist.id)}
         />
       )}
+      {playlist?.photoAlbum && (
+        <IconButton icon="photos" label="Photo album" size={26} onClick={() => openPhotoAlbum(playlist.id)} />
+      )}
       <IconButton icon="plus" label="Add a song" size={26} onClick={() => set({ dialog: { kind: "addSong", playlistId: playlist?.id } })} />
       {missing > 0 && (!playlist || playlist.download) && (
         <button className="btn outline" onClick={() => downloadMissing(ids)}>
@@ -154,7 +170,7 @@ export function PlaylistView({ id }: { id: string }) {
   );
   if (!playlist) return <div className="view-empty">Playlist not found.</div>;
 
-  const total = rows.reduce((a, r) => a + (r.track.source.durationMs || 0), 0);
+  const total = rows.reduce((a, r) => a + trackDuration(r.track), 0);
   const downloaded = rows.filter((r) => r.track.status === "downloaded").length;
   const ignored = rows.filter((r) => r.entry?.ignored).length;
   const shown = rows.filter((r) => matches(r, q));
@@ -168,9 +184,11 @@ export function PlaylistView({ id }: { id: string }) {
         description={cleanDescription(playlist.description)}
         color={color}
         onEdit={edit}
+        banner={playlist.banner}
+        bannerCrop={playlist.bannerCrop}
         badge={
           isSynced(playlist) ? (
-            <span className="synced-badge" title={playlist.source.kind === "api" ? "Synced from your Spotify account" : "Synced from Spotify"}>
+            <span className="synced-badge" title={`${playlist.source.kind === "api" ? "Synced from your Spotify account" : "Synced from Spotify"}. Right-click the playlist to de-sync.`}>
               <Icon name="sync" size={12} />
             </span>
           ) : undefined
@@ -181,7 +199,7 @@ export function PlaylistView({ id }: { id: string }) {
               <Icon name="heart" size={72} />
             </div>
           ) : (
-            <Cover url={playlist.coverUrl} seed={playlist.id} size={208} radius={6} className="header-cover" />
+            <Cover url={playlist.coverUrl} seed={playlist.id} size={208} radius={6} className="header-cover" crop={playlist.coverCrop} />
           )
         }
         subtitle={
@@ -218,14 +236,17 @@ export function AllSongsView() {
   const rows: Row[] = useMemo(
     () =>
       Object.values(tracks)
-        .sort((a, b) => effectiveMeta(a).title.localeCompare(effectiveMeta(b).title))
-        .map((track) => ({ track })),
+        .map((track) => ({ track, title: effectiveMeta(track).title }))
+        .sort((a, b) => collator.compare(a.title, b.title))
+        .map(({ track }) => ({ track })),
     [tracks],
   );
-  const inPlaylist = new Set(playlists.flatMap((p) => p.entries.map((e) => e.trackId)));
-  const loose = rows.filter((r) => !inPlaylist.has(r.track.id)).length;
-  const total = rows.reduce((a, r) => a + (r.track.source.durationMs || 0), 0);
-  const shown = rows.filter((r) => matches(r, q));
+  const loose = useMemo(() => {
+    const inPlaylist = new Set(playlists.flatMap((p) => p.entries.map((e) => e.trackId)));
+    return rows.filter((r) => !inPlaylist.has(r.track.id)).length;
+  }, [rows, playlists]);
+  const total = rows.reduce((a, r) => a + trackDuration(r.track), 0);
+  const shown = useMemo(() => (q ? rows.filter((r) => matches(r, q)) : rows), [rows, q]);
 
   return (
     <div className="view" style={{ ["--header" as any]: "#2d4a6b" }}>

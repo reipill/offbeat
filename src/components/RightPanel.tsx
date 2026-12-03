@@ -3,11 +3,12 @@ import { useEffect, useRef, useState } from "react";
 import { isLiked, toggleLike } from "../actions";
 import { getArtistInfo, type ArtistInfo } from "../artist";
 import { Icon } from "../icons";
-import { effectiveMeta, formatDuration, resolveImage } from "../meta";
-import { jumpTo, seek } from "../player";
+import { effectiveMeta, formatDuration, resolveImage, trackDuration } from "../meta";
+import { getAudio, jumpTo, seek } from "../player";
 import { getTrack, navigate, openMenu, updateSettings, useCurrentTrack, useStore } from "../store";
 import { Cover, IconButton } from "./common";
 import { activeLine, useLyrics } from "./LyricsView";
+import { goToPlaying, nowPlayingDragProps } from "../nav";
 
 function contextName(contextId: string | null, playlists: { id: string; name: string }[]): string {
   if (!contextId) return "Now playing";
@@ -26,17 +27,40 @@ function LyricsCard() {
   const position = useStore((s) => s.player.position);
   const { lyrics, loading } = useLyrics(track);
   const box = useRef<HTMLDivElement>(null);
-  const userScroll = useRef(0);
+  // Once you scroll the card yourself it stops following the song, until the next song.
+  const userScrolled = useRef(false);
+  useEffect(() => {
+    userScrolled.current = false;
+  }, [track?.id]);
   const cur = lyrics ? activeLine(lyrics, position) : -1;
 
-  // Keep the current line in view, unless the user scrolled the card in the last few seconds.
+  // Synced lyrics: keep the current line at the top.
   useEffect(() => {
     const el = box.current;
-    if (!el || !lyrics?.synced || cur < 0 || Date.now() - userScroll.current < 3000) return;
+    if (!el || !lyrics?.synced || cur < 0 || userScrolled.current) return;
     const line = el.children[cur] as HTMLElement | undefined;
-    // Scroll only this box (not the panel), keeping the current line at the top.
     if (line) el.scrollTo({ top: Math.max(0, line.offsetTop - 2), behavior: "smooth" });
   }, [cur, lyrics]);
+
+  // Lyrics without timestamps: scroll through them as the song plays.
+  useEffect(() => {
+    const el = box.current;
+    if (!el || !lyrics || lyrics.synced || !lyrics.plain) return;
+    let raf = 0;
+    const step = () => {
+      const a = getAudio();
+      const d = a.duration;
+      if (!userScrolled.current && Number.isFinite(d) && d > 0) {
+        // A little intro and outro without words: start after 6% and finish at 92% of the song.
+        const p = Math.min(1, Math.max(0, (a.currentTime / d - 0.06) / 0.86));
+        const target = p * (el.scrollHeight - el.clientHeight);
+        el.scrollTop += (target - el.scrollTop) * 0.12;
+      }
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [lyrics]);
 
   if (!track || loading || !lyrics || lyrics.instrumental) return null;
   const synced = !!lyrics.synced;
@@ -52,8 +76,8 @@ function LyricsCard() {
       <div
         className={`np-lyrics-lines ${synced ? "synced" : ""}`}
         ref={box}
-        onWheel={() => (userScroll.current = Date.now())}
-        onPointerDown={() => (userScroll.current = Date.now())}
+        onWheel={() => (userScrolled.current = true)}
+        onPointerDown={(e) => e.target === e.currentTarget && (userScrolled.current = true)}
       >
         {lines.map((l, i) => (
           <p key={i} className={`${synced && i === cur ? "on" : ""} ${synced && i < cur ? "past" : ""}`} onClick={synced ? () => seek(l.time) : undefined}>
@@ -65,14 +89,14 @@ function LyricsCard() {
   );
 }
 
-function ArtistCard({ name, fallbackImage }: { name: string; fallbackImage?: string }) {
+function ArtistCard({ name, fallbackImage, title, album }: { name: string; fallbackImage?: string; title?: string; album?: string }) {
   const [info, setInfo] = useState<ArtistInfo | null | undefined>(undefined);
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     let alive = true;
     setInfo(undefined);
     setExpanded(false);
-    getArtistInfo(name)
+    getArtistInfo(name, { title, album })
       .then((i) => alive && setInfo(i))
       .catch(() => alive && setInfo(null));
     return () => {
@@ -90,7 +114,7 @@ function ArtistCard({ name, fallbackImage }: { name: string; fallbackImage?: str
     );
   }
   if (!info) return null;
-  // No photo on Wikipedia: use the album cover instead.
+  // No photo: use the album cover instead.
   const image = info.image ?? resolveImage(fallbackImage);
   return (
     <div className="np-card np-artist">
@@ -104,7 +128,7 @@ function ArtistCard({ name, fallbackImage }: { name: string; fallbackImage?: str
           {info.extract}
         </p>
         <button className="link-btn" onClick={() => openUrl(info.url)}>
-          Read more on Wikipedia
+          Read more on {info.source}
         </button>
       </div>
     </div>
@@ -134,10 +158,14 @@ function NowPlaying() {
 
   return (
     <div className="np-body">
-      <Cover url={m.coverUrl} seed={track.id} size={0} radius={8} className="np-cover" />
+      <div {...nowPlayingDragProps(track.id)}>
+        <Cover url={m.coverUrl} seed={track.id} size={0} radius={8} className="np-cover" />
+      </div>
       <div className="np-title-row">
         <div className="np-titles">
-          <div className="np-title">{m.title}</div>
+          <button className="np-title link-title" onClick={goToPlaying} title="Go to where this is playing from" {...nowPlayingDragProps(track.id)}>
+            {m.title}
+          </button>
           <div className="np-artist-line">{m.artists.join(", ")}</div>
         </div>
         {track.status === "downloaded" && <Icon name="downloaded" size={18} className="accent" title="Downloaded" />}
@@ -145,7 +173,7 @@ function NowPlaying() {
       </div>
 
       <LyricsCard />
-      {artistInfo && m.artists[0] && <ArtistCard name={m.artists[0]} fallbackImage={m.coverUrl} />}
+      {artistInfo && m.artists[0] && <ArtistCard name={m.artists[0]} fallbackImage={m.coverUrl} title={m.title} album={m.album} />}
 
       <div className="np-card">
         <div className="np-card-head">
@@ -194,7 +222,9 @@ function NowPlaying() {
           </button>
         </div>
       )}
-      <div className="np-context">Playing from {contextName(player.contextId, playlists)}</div>
+      <button className="np-context" onClick={goToPlaying}>
+        Playing from {contextName(player.contextId, playlists)}
+      </button>
     </div>
   );
 }
@@ -226,7 +256,7 @@ function Queue() {
           <span>{m.title}</span>
           <small>{m.artists.join(", ")}</small>
         </div>
-        <small className="queue-dur">{formatDuration(t.source.durationMs)}</small>
+        <small className="queue-dur">{formatDuration(trackDuration(t))}</small>
       </button>
     );
   };

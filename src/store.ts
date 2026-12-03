@@ -31,7 +31,7 @@ export interface Toast {
 }
 export type Dialog =
   | null
-  | { kind: "addPlaylist" }
+  | { kind: "syncPlaylist"; playlistId?: string }
   | { kind: "addSong"; playlistId?: string }
   | { kind: "edit"; trackId: string }
   | { kind: "match"; trackId: string }
@@ -74,6 +74,16 @@ export interface AppState {
   recapOpen: Recap | null;
   /** Tools still to download on first launch (null until checked). */
   toolsMissing: string[] | null;
+  /** yt-dlp and Deno (needed to download and stream songs) are installed. Null until checked. */
+  dlTools: { ytDlp: boolean; deno: boolean } | null;
+  /** The one-click download of yt-dlp + Deno in progress. */
+  toolInstall: { tool: string; received: number; total: number | null; stage: string; error?: string } | null;
+  /** A song to scroll to and highlight on the page being opened. */
+  focus: { id: string; at: number } | null;
+  /** The photo album view is open for this playlist. */
+  photoAlbumOpen: string | null;
+  /** The first-launch walkthrough is showing. */
+  tutorialOpen: boolean;
   /** A newer release is available (progress: null until installing, then 0..1). */
   update: { version: string; notes: string; progress: number | null; dismissed: boolean } | null;
 }
@@ -120,7 +130,19 @@ export const defaultSettings: Settings = {
   theme: { primary: "#1a0f0a", secondary: "#e8302a", accent: "#ffffff" },
   cacheDays: 60,
   discordEnabled: true,
-  discordAppId: "",
+  crossfade: true,
+  crossfadeStyle: "dj",
+  crossfadeSec: 6,
+  crossfadeSkipAlbums: true,
+  eqEnabled: false,
+  eqPreset: "flat",
+  eqBands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  eqPreamp: 0,
+  normalize: true,
+  filterAiDiscover: true,
+  photoShuffle: false,
+  photoFlipBeats: 8,
+  tutorialDone: false,
 };
 
 export const useStore = create<AppState>(() => ({
@@ -143,6 +165,11 @@ export const useStore = create<AppState>(() => ({
   recaps: [],
   recapOpen: null,
   toolsMissing: null,
+  dlTools: null,
+  toolInstall: null,
+  focus: null,
+  tutorialOpen: false,
+  photoAlbumOpen: null,
   update: null,
 }));
 
@@ -221,7 +248,7 @@ export function ask(p: Omit<Prompt, "resolve">): Promise<string> {
 }
 
 export function navigate(view: View) {
-  set((s) => (JSON.stringify(s.view) === JSON.stringify(view) ? { recordOpen: false } : { view, recordOpen: false, history: [...s.history.slice(-30), s.view] }));
+  set((s) => (JSON.stringify(s.view) === JSON.stringify(view) ? { recordOpen: false, photoAlbumOpen: null } : { view, recordOpen: false, photoAlbumOpen: null, history: [...s.history.slice(-30), s.view] }));
 }
 
 export function goBack() {

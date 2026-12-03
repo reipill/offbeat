@@ -33,6 +33,11 @@ export function isManual() {
   return !!manual;
 }
 
+/** Where the hand-spun record is in the song (smooth, every frame), or null when not spinning by hand. */
+export function manualTime(): number | null {
+  return manual ? manual.target : null;
+}
+
 export function setRecordViewOpen(open: boolean) {
   viewOpen = open;
   if (!open && !manual) releaseScratch();

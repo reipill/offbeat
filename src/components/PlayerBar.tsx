@@ -1,19 +1,101 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "../icons";
+import { liveActive, liveBands } from "../live";
 import { effectiveMeta, formatDuration } from "../meta";
 import { cycleRepeat, next, prev, seek, setVolume, toggle, toggleShuffle } from "../player";
 import { goBack, navigate, set, updateSettings, useCurrentTrack, useStore } from "../store";
-import type { View } from "../types";
-
-function contextView(contextId: string | null): View | null {
-  if (!contextId || contextId === "search" || contextId === "queue" || contextId === "recap") return null;
-  if (contextId === "all") return { kind: "all" };
-  if (contextId === "discover") return { kind: "discover" };
-  if (contextId.startsWith("album:")) return { kind: "album", key: contextId.slice(6) };
-  if (contextId.startsWith("mix:")) return { kind: "mix", index: Number(contextId.slice(4)) };
-  return { kind: "playlist", id: contextId };
-}
+import { goToPlaying, nowPlayingDragProps } from "../nav";
 import { Cover, IconButton } from "./common";
+
+/**
+ * The song progress bar as a row of tiny bars: the played part is a live visualizer
+ * dancing to the music, the rest is a thin dim line. Click or drag to seek.
+ */
+function VizProgress({ value, max, playing, onCommit }: { value: number; max: number; playing: boolean; onCommit: (v: number) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [drag, setDrag] = useState<number | null>(null);
+  const state = useRef({ pct: 0, playing: false, hover: false });
+  const shown = drag ?? value;
+  state.current.pct = max > 0 ? Math.min(1, shown / max) : 0;
+  state.current.playing = playing;
+
+  useEffect(() => {
+    const c = canvas.current!;
+    const ctx = c.getContext("2d")!;
+    let raf = 0;
+    let heights = new Float32Array(0);
+    let bands: Float32Array = new Float32Array(0);
+    const frame = () => {
+      const dpr = window.devicePixelRatio || 1;
+      const W = c.clientWidth;
+      const H = c.clientHeight;
+      if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) {
+        c.width = Math.round(W * dpr);
+        c.height = Math.round(H * dpr);
+      }
+      const css = getComputedStyle(document.documentElement);
+      const fg = state.current.hover ? css.getPropertyValue("--accent").trim() || "#fff" : css.getPropertyValue("--text").trim() || "#fff";
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      const step = 3;
+      const bw = 2;
+      const n = Math.max(1, Math.floor(W / step));
+      if (heights.length !== n) heights = new Float32Array(n);
+      const filled = Math.round(state.current.pct * n);
+      // Each played bar follows one band (the bands repeat across the bar, mirrored, so it reads as one shape).
+      const live = liveActive(state.current.playing);
+      if (live) bands = liveBands(24, bands);
+      const rest = 0.18;
+      for (let i = 0; i < n; i++) {
+        let target = rest;
+        if (live && i < filled) {
+          const k = i % 48;
+          const b = bands[k < 24 ? k : 47 - k] ?? 0;
+          target = Math.max(rest, b);
+        }
+        heights[i] += (target - heights[i]) * (target > heights[i] ? 0.55 : 0.18);
+        const h = Math.max(2, heights[i] * H);
+        ctx.fillStyle = i < filled ? fg : "rgba(127,127,127,0.38)";
+        const y = (H - h) / 2;
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(i * step, y, bw, h, 1);
+        else ctx.rect(i * step, y, bw, h);
+        ctx.fill();
+      }
+      raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  const valueAt = (clientX: number) => {
+    const r = ref.current!.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (clientX - r.left) / r.width)) * max;
+  };
+  return (
+    <div
+      className={`viz-progress ${drag !== null ? "dragging" : ""}`}
+      ref={ref}
+      onPointerEnter={() => (state.current.hover = true)}
+      onPointerLeave={() => (state.current.hover = false)}
+      onPointerDown={(e) => {
+        if (max <= 0) return;
+        (e.target as Element).setPointerCapture(e.pointerId);
+        setDrag(valueAt(e.clientX));
+      }}
+      onPointerMove={(e) => drag !== null && setDrag(valueAt(e.clientX))}
+      onPointerUp={(e) => {
+        if (drag === null) return;
+        onCommit(valueAt(e.clientX));
+        setDrag(null);
+      }}
+    >
+      <canvas ref={canvas} />
+      <div className="slider-thumb" style={{ left: `${state.current.pct * 100}%` }} />
+    </div>
+  );
+}
 
 function Slider({
   value,
@@ -89,17 +171,11 @@ export function PlayerBar() {
       <div className="now-playing">
         {track && meta ? (
           <>
-            <button className="np-cover-btn" onClick={() => set({ recordOpen: true })} title="Open record player">
+            <button className="np-cover-btn" onClick={() => set({ recordOpen: true })} title="Open record player (drag onto a playlist to add it)" {...nowPlayingDragProps(track.id)}>
               <Cover url={meta.coverUrl} seed={track.id} size={56} />
             </button>
             <div className="now-playing-text">
-              <button
-                className="now-playing-title"
-                onClick={() => {
-                  const v = contextView(player.contextId);
-                  if (v) navigate(v);
-                }}
-              >
+              <button className="now-playing-title" onClick={goToPlaying} title="Go to where this is playing from" {...nowPlayingDragProps(track.id)}>
                 {meta.title}
               </button>
               <span className="now-playing-artist">{meta.artists.join(", ")}</span>
@@ -126,7 +202,7 @@ export function PlayerBar() {
         </div>
         <div className="player-progress">
           <span className="time">{formatDuration(player.position * 1000)}</span>
-          <Slider value={player.position} max={player.duration} onCommit={seek} />
+          <VizProgress value={player.position} max={player.duration} playing={player.playing} onCommit={seek} />
           <span className="time">{formatDuration(player.duration * 1000)}</span>
         </div>
       </div>
@@ -168,7 +244,7 @@ export function PlayerBar() {
           size={18}
         />
         <Slider value={volume} max={1} onChange={setVolume} onCommit={setVolume} className="volume-slider" />
-        <IconButton icon="vinyl" label={recordOpen ? "Close record player" : "Record player"} active={recordOpen} size={18} onClick={() => set({ recordOpen: !recordOpen })} />
+        <IconButton icon="vinyl" label={recordOpen ? "Close record player" : "Record player"} active={recordOpen} size={18} onClick={() => set({ recordOpen: !recordOpen, photoAlbumOpen: null })} />
       </div>
     </footer>
   );

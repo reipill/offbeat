@@ -36,6 +36,11 @@ export function effectiveMeta(t: Track): Meta {
   };
 }
 
+/** How long the song really is: the audio file's length once known, else the song info's. */
+export function trackDuration(t: Track): number {
+  return t.fileDurationMs || t.source.durationMs || 0;
+}
+
 export function formatDuration(ms: number): string {
   if (!ms || ms < 0) return "--:--";
   const total = Math.round(ms / 1000);

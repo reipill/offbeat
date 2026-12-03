@@ -102,6 +102,7 @@ export const api = {
       year: string | null;
       coverUrl: string | null;
       lyrics?: string | null;
+      bpm?: number | null;
     },
   ) => invoke<void>("write_tags", { path, tags: { lyrics: null, ...tags } }),
   importAudio: (paths: string[], musicDir: string) =>
@@ -152,7 +153,9 @@ export const api = {
     invoke<{ name: string; description: string; coverPath: string | null; songs: (ZipSongMeta & { path: string })[] }>("import_playlist_zip", { zipPath, musicDir }),
   imageColor: (src: string) => invoke<string>("image_color", { src }),
   readAudioBytes: (path: string) => invoke<ArrayBuffer>("read_audio_bytes", { path }),
+  writeBpm: (path: string, bpm: number) => invoke<void>("write_bpm", { path, bpm }),
   saveCover: (path: string) => invoke<string>("save_cover", { path }),
+  listImages: (dir: string) => invoke<string[]>("list_images", { dir }),
   streamUrl: (videoId: string, ytDlp: string) => invoke<string>("stream_url", { videoId, ytDlp: opt(ytDlp) }),
   streamFetch: (videoId: string, ytDlp: string) => invoke<string>("stream_fetch", { videoId, ytDlp: opt(ytDlp) }),
   ytList: (url: string, ytDlp: string, limit?: number) =>

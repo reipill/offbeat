@@ -5,7 +5,7 @@ import { Icon } from "../icons";
 import { hueOf, resolveImage } from "../meta";
 import { get, set, useStore, type MenuItem } from "../store";
 import { headerShade, hexToRgb, hslHex, isHex, normalizeHex, rgbToHsl } from "../theme";
-import type { Playlist } from "../types";
+import type { Crop, Playlist } from "../types";
 
 export function Cover({
   url,
@@ -14,6 +14,7 @@ export function Cover({
   icon = "note",
   radius = 4,
   className,
+  crop,
 }: {
   url?: string;
   seed: string;
@@ -21,6 +22,7 @@ export function Cover({
   icon?: string;
   radius?: number;
   className?: string;
+  crop?: Crop;
 }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [url]);
@@ -28,6 +30,13 @@ export function Cover({
     size === 0
       ? { width: "100%", aspectRatio: "1", borderRadius: radius }
       : { width: size, height: size, borderRadius: radius, minWidth: size };
+  if (url && !failed && crop && (crop.zoom !== 1 || crop.x !== 50 || crop.y !== 50)) {
+    return (
+      <div className={`cover cover-cropped ${className ?? ""}`} style={style}>
+        <CroppedImage url={url} crop={crop} onError={() => setFailed(true)} />
+      </div>
+    );
+  }
   if (url && !failed) {
     return <img className={`cover ${className ?? ""}`} src={resolveImage(url)} style={style} onError={() => setFailed(true)} alt="" draggable={false} />;
   }
@@ -39,6 +48,21 @@ export function Cover({
     >
       <Icon name={icon} size={size === 0 ? 48 : Math.max(16, size * 0.4)} />
     </div>
+  );
+}
+
+/** An image filling its box (like object-fit: cover), panned and zoomed by a Crop. */
+export function CroppedImage({ url, crop, onError, className }: { url: string; crop?: Crop; onError?: () => void; className?: string }) {
+  const c = crop ?? { x: 50, y: 50, zoom: 1 };
+  return (
+    <img
+      className={`cropped-img ${className ?? ""}`}
+      src={resolveImage(url)}
+      alt=""
+      draggable={false}
+      onError={onError}
+      style={{ objectPosition: `${c.x}% ${c.y}%`, transform: `scale(${c.zoom})`, transformOrigin: `${c.x}% ${c.y}%` }}
+    />
   );
 }
 
@@ -503,6 +527,86 @@ export function ColorWheel({ value, onChange, size = 200 }: { value: string; onC
             if (isHex(e.target.value)) onChange(normalizeHex(e.target.value));
           }}
         />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Pan and zoom an image inside a frame: drag to move, scroll or use the slider to zoom.
+ * Nothing is cut from the file (GIFs keep playing); the framing is saved as a Crop.
+ */
+export function CropEditor({
+  url,
+  aspect,
+  value,
+  round,
+  onDone,
+  onCancel,
+}: {
+  url: string;
+  /** Width / height of the frame (1 for covers, wider for banners). */
+  aspect: number;
+  value?: Crop;
+  round?: boolean;
+  onDone: (c: Crop) => void;
+  onCancel: () => void;
+}) {
+  const [crop, setCrop] = useState<Crop>(value ?? { x: 50, y: 50, zoom: 1 });
+  const frame = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ x: number; y: number; start: Crop } | null>(null);
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  const onDown = (e: React.PointerEvent) => {
+    (e.target as Element).setPointerCapture(e.pointerId);
+    drag.current = { x: e.clientX, y: e.clientY, start: crop };
+  };
+  const onMove = (e: React.PointerEvent) => {
+    const d = drag.current;
+    const el = frame.current;
+    if (!d || !el) return;
+    // Dragging right shows more of the left side: the focus point moves the other way.
+    const k = 100 / d.start.zoom;
+    setCrop({
+      ...d.start,
+      x: clamp(d.start.x - ((e.clientX - d.x) / el.clientWidth) * k * 1.6, 0, 100),
+      y: clamp(d.start.y - ((e.clientY - d.y) / el.clientHeight) * k * 1.6, 0, 100),
+    });
+  };
+  const zoomBy = (z: number) => setCrop((c) => ({ ...c, zoom: clamp(Math.round(z * 100) / 100, 1, 4) }));
+  return (
+    <div className="crop-editor" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="crop-head">
+        <strong>Adjust image</strong>
+        <small>Drag to move. Scroll or use the slider to zoom.</small>
+      </div>
+      <div
+        ref={frame}
+        className={`crop-frame ${round ? "round" : ""}`}
+        style={{ aspectRatio: String(aspect) }}
+        onPointerDown={onDown}
+        onPointerMove={onMove}
+        onPointerUp={() => (drag.current = null)}
+        onWheel={(e) => zoomBy(crop.zoom * (e.deltaY < 0 ? 1.08 : 1 / 1.08))}
+      >
+        <CroppedImage url={url} crop={crop} />
+        <div className="crop-grid" />
+      </div>
+      <div className="crop-zoom">
+        <Icon name="minus" size={14} />
+        <input type="range" className="range" min={1} max={4} step={0.01} value={crop.zoom} onChange={(e) => zoomBy(Number(e.target.value))} />
+        <Icon name="plus" size={14} />
+      </div>
+      <div className="crop-actions">
+        <button className="btn plain small" onClick={() => setCrop({ x: 50, y: 50, zoom: 1 })}>
+          Reset
+        </button>
+        <span className="spacer" />
+        <button className="btn plain small" onClick={onCancel}>
+          Cancel
+        </button>
+        <button className="btn primary small" onClick={() => onDone(crop)}>
+          Done
+        </button>
       </div>
     </div>
   );

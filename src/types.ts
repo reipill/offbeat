@@ -63,6 +63,20 @@ export interface Track {
   match?: TrackMatch;
   error?: string;
   addedAt: string;
+  /** The user's rating, 1 to 5 stars (unset = not rated). */
+  rating?: number;
+  /** Tempo, found automatically after download or import (also written to the file's tags). */
+  bpm?: number;
+  /** Time of the first beat in seconds (for beat-matched transitions and the record player). */
+  beatOffset?: number;
+  /** The user typed the BPM; re-checking tempos leaves it alone. */
+  bpmManual?: boolean;
+  /** Tempo analysis ran but found no steady beat. */
+  bpmNone?: boolean;
+  /** Length of the actual audio file (may differ from the song info). */
+  fileDurationMs?: number;
+  /** Measured loudness in dB (for Normalize volume). */
+  loudness?: number;
 }
 
 export interface PlaylistEntry {
@@ -96,6 +110,20 @@ export interface Playlist {
   autoColor?: { cover: string; color: string };
   /** Fields the user edited on a synced playlist; sync leaves them alone. */
   custom?: { name?: boolean; description?: boolean; cover?: boolean };
+  /** Hero banner image shown behind the header instead of the background color. */
+  banner?: string;
+  /** How the user framed the cover and banner images (pan and zoom). */
+  coverCrop?: Crop;
+  bannerCrop?: Crop;
+  /** A folder of pictures shown in the photo album view while this playlist plays. */
+  photoAlbum?: string;
+}
+
+/** Framing for an image: the focus point (0-100 %, both axes) and zoom (1 = fill). */
+export interface Crop {
+  x: number;
+  y: number;
+  zoom: number;
 }
 
 export interface Folder {
@@ -107,11 +135,21 @@ export interface Folder {
   parentId?: string;
 }
 
+/** An album the user saved to Your Library. */
+export interface SavedAlbum {
+  key: string;
+  name: string;
+  artist: string;
+  cover?: string;
+  savedAt: string;
+}
+
 export interface Library {
   version: 1;
   tracks: Record<string, Track>;
   playlists: Playlist[];
   folders?: Folder[];
+  savedAlbums?: SavedAlbum[];
 }
 
 export type AudioFormat = "m4a" | "mp3" | "opus";
@@ -137,8 +175,34 @@ export interface Settings {
   cacheDays: number;
   /** Show what's playing on Discord (Rich Presence). */
   discordEnabled: boolean;
-  /** Discord Application ID; empty uses the one built into the app, if any. */
-  discordAppId: string;
+  /** Blend the end of one song into the next. */
+  crossfade: boolean;
+  /** Crossfade length in seconds. */
+  crossfadeSec: number;
+  /**
+   * "dj": songs change like a DJ set: beat-matched blends when tempos fit, otherwise a quick
+   * tape slowdown/speedup; skips get a scratch. "smooth": a plain volume crossfade.
+   */
+  crossfadeStyle: "dj" | "smooth";
+  /** No crossfade while playing an album (albums often flow into the next track on purpose). */
+  crossfadeSkipAlbums: boolean;
+  eqEnabled: boolean;
+  /** Preset id, or "custom" once the user moves a band. */
+  eqPreset: string;
+  /** Gain in dB for each band in EQ_FREQS. */
+  eqBands: number[];
+  /** Overall gain in dB applied before the bands. */
+  eqPreamp: number;
+  /** Play every song at about the same loudness. */
+  normalize: boolean;
+  /** Try to keep AI-made songs out of Discover Weekly. */
+  filterAiDiscover: boolean;
+  /** Photo album view: random order. */
+  photoShuffle: boolean;
+  /** Photo album view: turn the page every this many beats. */
+  photoFlipBeats: number;
+  /** The first-launch walkthrough was finished or skipped. */
+  tutorialDone: boolean;
 }
 
 export interface Theme {
@@ -259,6 +323,8 @@ export interface Recap {
   createdAt: string;
   /** Made with the developer setting; can be deleted freely. */
   dev?: boolean;
+  /** The look the recap was made with (see components/recap/). Stays the same after app updates. */
+  design?: string;
   totalMs: number;
   songCount: number;
   artistCount: number;

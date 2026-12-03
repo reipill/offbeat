@@ -23,10 +23,10 @@ import {
   updateSettings,
 } from "./store";
 import { applySync, findOrphans, newTrack, planSync } from "./sync";
-import type { FetchedPlaylist, Folder, Library, Meta, MatchCandidate, Playlist, Source, SourceTrack, Track } from "./types";
+import type { Crop, FetchedPlaylist, Folder, Library, Meta, MatchCandidate, Playlist, Source, SourceTrack, Track } from "./types";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { fillGenres, loadGenres, type CatalogTrack } from "./albums";
-import { loadBpms, pruneSongCaches } from "./analysis";
+import { fillMissingTempos, migrateTempoList, pruneSongCaches, queueTempo } from "./analysis";
 import { checkRecapSeason, loadRecaps } from "./recap";
 import { loadStats } from "./stats";
 import { applyTheme } from "./theme";
@@ -52,6 +52,7 @@ async function doInit() {
   const saved = settingsRaw ? JSON.parse(settingsRaw) : {};
   delete saved.autoDownload; // replaced by per-playlist Download toggles
   delete saved.recordMode; // the record player always shows transcribed notes now
+  delete saved.discordAppId; // Offbeat's own Discord app is always used now
   // The old default colors (black and orange) become the new default, Domo; custom colors are kept.
   const oldDefault = saved.theme && saved.theme.primary === "#000000" && saved.theme.secondary === "#ff7a1a" && saved.theme.accent === "#ffc857";
   if (oldDefault) delete saved.theme;
@@ -68,6 +69,8 @@ async function doInit() {
     ];
   }
   const library: Library = libraryRaw ? JSON.parse(libraryRaw) : { version: 1, tracks: {}, playlists: [] };
+  // People who already used Offbeat before the walkthrough existed don't need it.
+  if (saved.tutorialDone === undefined && Object.keys(library.tracks).length > 0) settings.tutorialDone = true;
 
   // Anything that was mid-download when the app closed goes back to pending,
   // and "downloaded" files that vanished from disk are marked missing.
@@ -87,19 +90,23 @@ async function doInit() {
   ensureLiked(library);
   library.folders ??= [];
   applyTheme(settings.theme);
-  await Promise.all([loadStats(), loadRecaps(), loadGenres(), loadBpms(), loadFrozenMixes()]);
-  // First launch (or tools removed): download yt-dlp, FFmpeg and Deno automatically.
+  await Promise.all([loadStats(), loadRecaps(), loadGenres(), loadFrozenMixes()]);
+  // FFmpeg is fetched at launch if it's missing. yt-dlp and Deno (for downloading) are a
+  // one-click download in Settings.
   const tools = await api.toolsStatus(settings.ytDlpPath, settings.ffmpegPath).catch(() => null);
-  const toolsMissing = tools ? [!tools.ytDlp.path && "yt-dlp", !tools.ffmpeg.path && "ffmpeg", !tools.deno.path && "deno"].filter(Boolean) as string[] : [];
-  set({ paths, settings, library, auth: { ...auth, displayName: undefined }, ready: true, toolsMissing });
+  const toolsMissing = tools && !tools.ffmpeg.path ? ["ffmpeg"] : [];
+  const dlTools = tools ? { ytDlp: !!tools.ytDlp.path, deno: !!tools.deno.path } : null;
+  set({ paths, settings, library, auth: { ...auth, displayName: undefined }, ready: true, toolsMissing, dlTools, tutorialOpen: !settings.tutorialDone });
   initDiscord();
   initUpdater();
   // Keep the app's own yt-dlp current (checks every few days, quietly).
   window.setTimeout(() => api.autoUpdateYtDlp().catch(() => null), 15_000);
   initPlayer();
   window.setTimeout(() => fillGenres().catch(() => {}), 4000);
-  // Tempo caches and streamed songs not played in a while are removed automatically.
-  window.setTimeout(() => pruneSongCaches(settings.cacheDays).catch(() => {}), 8000);
+  // Tempo data and streamed songs not played in a while are removed automatically.
+  window.setTimeout(() => pruneSongCaches().catch(() => {}), 8000);
+  // Tempos: move the old tempo list onto songs, then measure songs that don't have one yet.
+  window.setTimeout(() => migrateTempoList().catch(() => {}).finally(fillMissingTempos), 12000);
   checkRecapSeason().catch(() => {});
   window.setInterval(() => checkRecapSeason().catch(() => {}), 30 * 60_000);
   if (auth.connected) refreshProfile();
@@ -119,6 +126,47 @@ export function setMusicDir(dir: string) {
   updateSettings({ musicDir: dir });
   resumeDownloads();
   pump();
+}
+
+// ------------------------------------------------------------------ download tools
+
+/** Re-checks whether yt-dlp and Deno are installed. */
+export async function refreshDlTools() {
+  const { settings } = get();
+  const tools = await api.toolsStatus(settings.ytDlpPath, settings.ffmpegPath).catch(() => null);
+  if (tools) set({ dlTools: { ytDlp: !!tools.ytDlp.path, deno: !!tools.deno.path } });
+  return tools;
+}
+
+let toolEvents: Promise<() => void> | null = null;
+/** One click: downloads yt-dlp and Deno (whichever are missing), then starts any waiting downloads. */
+export async function installDownloadTools(reinstall = false) {
+  if (get().toolInstall && !get().toolInstall?.error) return;
+  toolEvents ??= import("@tauri-apps/api/event").then(({ listen }) =>
+    listen<{ tool: string; received: number; total: number | null; stage: string; error?: string }>("tools-progress", (e) => {
+      if (!get().toolInstall) return;
+      const p = e.payload;
+      if (p.tool === "ffmpeg") return;
+      set((s) => ({ toolInstall: { tool: p.tool, received: p.received, total: p.total ?? s.toolInstall?.total ?? null, stage: p.stage, error: p.error } }));
+    }),
+  );
+  await toolEvents;
+  const have = get().dlTools;
+  const todo = (["yt-dlp", "deno"] as const).filter((t) => reinstall || !have || (t === "yt-dlp" ? !have.ytDlp : !have.deno));
+  try {
+    for (const tool of todo) {
+      set({ toolInstall: { tool, received: 0, total: null, stage: "downloading" } });
+      await api.installTool(tool);
+    }
+    set({ toolInstall: null });
+    await refreshDlTools();
+    toast(todo.length ? "Download tools are ready" : "Download tools are already installed");
+    resumeDownloads();
+    pump();
+  } catch (e) {
+    set((s) => ({ toolInstall: { tool: s.toolInstall?.tool ?? "yt-dlp", received: 0, total: null, stage: "error", error: errText(e) } }));
+    await refreshDlTools();
+  }
 }
 
 // ------------------------------------------------------------------ Spotify account
@@ -206,6 +254,75 @@ export async function addPlaylistFromAccount(p: MyPlaylist, download = false, st
   await addSynced(source, await fetchSource(source), download, stay);
 }
 
+/** Where a Spotify playlist picked in the Sync dialog comes from. */
+export type SyncTarget = { kind: "link"; url: string } | { kind: "account"; playlist: MyPlaylist };
+
+/**
+ * Links a playlist to a Spotify playlist: from now on Sync keeps it in step with Spotify.
+ * Songs already in it stay (as songs added by hand). With no playlistId a new playlist is made.
+ */
+export async function syncPlaylistWith(playlistId: string | undefined, target: SyncTarget) {
+  let source: Source;
+  let fetched: FetchedPlaylist;
+  if (target.kind === "link") {
+    const f = await fetchFromLink(target.url);
+    source = { kind: "link", url: f.canonicalUrl, entity: f.kind as "playlist" | "album" };
+    fetched = f;
+  } else {
+    const p = target.playlist;
+    source = p.readable ? { kind: "api", playlistId: p.id, url: p.url } : { kind: "link", url: p.url, entity: "playlist" };
+    fetched = p.readable ? await fetchSource(source) : await fetchFromLink(p.url);
+    if (!p.readable) source = { kind: "link", url: (fetched as any).canonicalUrl ?? p.url, entity: "playlist" };
+  }
+  const existing = findBySource(source);
+  if (existing && existing.id !== playlistId) throw new Error(`"${existing.name}" is already synced with that playlist.`);
+  const id = playlistId ?? createLocalPlaylist(fetched.name);
+  mutateLibrary((lib) => {
+    const withSource = {
+      ...lib,
+      playlists: lib.playlists.map((p) =>
+        p.id !== id
+          ? p
+          : {
+              ...p,
+              source,
+              lastSynced: undefined,
+              // What's already in the playlist stays when Spotify doesn't have it.
+              entries: p.entries.map((e) => ({ ...e, manual: true })),
+            },
+      ),
+    };
+    const pl = withSource.playlists.find((p) => p.id === id)!;
+    return applySync(withSource, planSync(pl, fetched));
+  });
+  const pl = get().library.playlists.find((p) => p.id === id);
+  toast(`"${pl?.name ?? fetched.name}" is now synced with Spotify`);
+  if (fetched.warning) toast(fetched.warning);
+  if (pl?.download) enqueue(fetched.tracks.map((t) => t.id));
+  navigate({ kind: "playlist", id });
+}
+
+/** Stops syncing: the playlist becomes a normal playlist and keeps all its songs. */
+export function desyncPlaylist(id: string) {
+  const pl = get().library.playlists.find((p) => p.id === id);
+  if (!pl || !isSynced(pl)) return;
+  mutateLibrary((lib) => ({
+    ...lib,
+    playlists: lib.playlists.map((p) =>
+      p.id !== id
+        ? p
+        : {
+            ...p,
+            source: { kind: "local" },
+            lastSynced: undefined,
+            lastSyncWarning: undefined,
+            entries: p.entries.map((e) => ({ ...e, manual: true, ignored: false })),
+          },
+    ),
+  }));
+  toast(`"${pl.name}" is no longer synced. Its songs stay.`);
+}
+
 export function createLocalPlaylist(name?: string, trackIds: string[] = [], folderId?: string): string {
   const count = get().library.playlists.filter((p) => p.source.kind === "local").length;
   const now = new Date().toISOString();
@@ -224,6 +341,23 @@ export function createLocalPlaylist(name?: string, trackIds: string[] = [], fold
   return pl.id;
 }
 
+// ------------------------------------------------------------------ saved albums
+
+export function isAlbumSaved(key: string): boolean {
+  return !!get().library.savedAlbums?.some((a) => a.key === key);
+}
+
+export function toggleSaveAlbum(album: { key: string; name: string; artist: string; cover?: string }) {
+  const saved = isAlbumSaved(album.key);
+  mutateLibrary((lib) => ({
+    ...lib,
+    savedAlbums: saved
+      ? (lib.savedAlbums ?? []).filter((a) => a.key !== album.key)
+      : [...(lib.savedAlbums ?? []), { key: album.key, name: album.name, artist: album.artist, cover: album.cover, savedAt: new Date().toISOString() }],
+  }));
+  toast(saved ? "Removed from Your Library" : "Saved to Your Library");
+}
+
 export function renamePlaylist(id: string, name: string, description?: string) {
   updatePlaylist(id, { name, ...(description !== undefined ? { description } : {}) });
 }
@@ -231,7 +365,7 @@ export function renamePlaylist(id: string, name: string, description?: string) {
 /** Edits from the playlist's edit dialog. On synced playlists, edited fields stop syncing. */
 export function updatePlaylist(
   id: string,
-  patch: { name?: string; description?: string; coverUrl?: string | null; color?: string | null },
+  patch: { name?: string; description?: string; coverUrl?: string | null; color?: string | null; banner?: string | null; coverCrop?: Crop | null; bannerCrop?: Crop | null; photoAlbum?: string | null },
 ) {
   mutateLibrary((lib) => ({
     ...lib,
@@ -252,6 +386,10 @@ export function updatePlaylist(
         next.custom.cover = patch.coverUrl != null;
       }
       if (patch.color !== undefined) next.color = patch.color ?? undefined;
+      if (patch.banner !== undefined) next.banner = patch.banner ?? undefined;
+      if (patch.coverCrop !== undefined) next.coverCrop = patch.coverCrop ?? undefined;
+      if (patch.bannerCrop !== undefined) next.bannerCrop = patch.bannerCrop ?? undefined;
+      if (patch.photoAlbum !== undefined) next.photoAlbum = patch.photoAlbum ?? undefined;
       return next;
     }),
   }));
@@ -815,6 +953,7 @@ export async function importMusic(mode: "files" | "folder", playlistId?: string)
     }
     mutateLibrary((lib) => ({ ...lib, tracks: { ...lib.tracks, ...Object.fromEntries(fresh.map((t) => [t.id, t])) } }));
     if (playlistId) addToPlaylist(playlistId, ids, true);
+    queueTempo(fresh.map((t) => t.id));
     toast(
       `Imported ${res.tracks.length} song${res.tracks.length === 1 ? "" : "s"}${playlistId ? "" : " into All Songs"}` +
         (res.failed.length ? `. ${res.failed.length} couldn't be read.` : ""),

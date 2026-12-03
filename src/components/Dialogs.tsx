@@ -1,24 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  addPlaylistFromAccount,
-  addPlaylistFromLink,
-  chooseMatch,
-  findBySource,
-  saveOverrides,
-} from "../actions";
+import { chooseMatch, findBySource, saveOverrides, syncPlaylistWith, type SyncTarget } from "../actions";
 import { api, errText } from "../api";
 import { Icon } from "../icons";
 import { baseMeta, cleanDescription, effectiveMeta, formatDuration } from "../meta";
 import { listMyPlaylists, videoIdFromUrl, type MyPlaylist } from "../sources";
-import { get, navigate, set, toast, useStore } from "../store";
+import { get, navigate, patchTrack, set, toast, useStore } from "../store";
 import type { MatchCandidate, Meta } from "../types";
-import { ColorWheel, Cover, Modal, usePlaylistColor, coverColor } from "./common";
+import { ColorWheel, Cover, CropEditor, CroppedImage, Modal, usePlaylistColor, coverColor } from "./common";
+import type { Crop } from "../types";
 import { Spotlight } from "./Spotlight";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { updatePlaylist } from "../actions";
 import { officialRecap, makeDevRecap } from "../recap";
 import { headerShade } from "../theme";
+import { queueTempo } from "../analysis";
 
 const close = () => set({ dialog: null });
 
@@ -26,8 +22,8 @@ export function Dialogs() {
   const dialog = useStore((s) => s.dialog);
   if (!dialog) return null;
   switch (dialog.kind) {
-    case "addPlaylist":
-      return <AddPlaylistDialog />;
+    case "syncPlaylist":
+      return <SyncPlaylistDialog playlistId={dialog.playlistId} />;
     case "addSong":
       return <Spotlight playlistId={dialog.playlistId} />;
     case "editPlaylist":
@@ -53,32 +49,31 @@ function ErrorLine({ text }: { text: string | null }) {
   );
 }
 
-// ------------------------------------------------------------------ add playlist
+// ------------------------------------------------------------------ sync a playlist
 
-function AddPlaylistDialog() {
+/** Links a playlist to one of the user's Spotify playlists, or to any playlist by link. */
+function SyncPlaylistDialog({ playlistId }: { playlistId?: string }) {
   const auth = useStore((s) => s.auth);
-  const [tab, setTab] = useState<"link" | "account">("link");
-  const [url, setUrl] = useState("");
+  const target = useStore((s) => s.library.playlists.find((p) => p.id === playlistId));
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mine, setMine] = useState<MyPlaylist[] | null>(null);
-  const [download, setDownload] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [url, setUrl] = useState("");
 
   useEffect(() => {
-    if (tab !== "account" || !auth.connected || mine) return;
+    if (!auth.connected || mine) return;
     listMyPlaylists()
       .then(setMine)
       .catch((e) => setError(errText(e)));
-  }, [tab, auth.connected, mine]);
+  }, [auth.connected, mine]);
 
-  const [addedIds, setAddedIds] = useState<Set<string>>(new Set());
-  const go = async (key: string, fn: () => Promise<void>, keepOpen = false) => {
+  const go = async (key: string, t: SyncTarget) => {
     setBusy(key);
     setError(null);
     try {
-      await fn();
-      if (keepOpen) setAddedIds((s) => new Set(s).add(key));
-      else close();
+      await syncPlaylistWith(playlistId, t);
+      close();
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -87,95 +82,86 @@ function AddPlaylistDialog() {
   };
 
   return (
-    <Modal title="Add a playlist" onClose={close} width={560}>
-      <div className="tabs">
-        <button className={`tab ${tab === "link" ? "active" : ""}`} onClick={() => setTab("link")}>
-          <Icon name="link" size={16} /> From a link
-        </button>
-        <button className={`tab ${tab === "account" ? "active" : ""}`} onClick={() => setTab("account")}>
-          <Icon name="user" size={16} /> From your Spotify
-        </button>
+    <Modal title="Sync a Playlist" onClose={close} width={560}>
+      <p className="form-hint sync-intro">
+        {target ? (
+          <>
+            Pick a Spotify playlist for <strong>{target.name}</strong>. Its songs are added and kept in step whenever you sync. Songs already in{" "}
+            {target.name} stay.
+          </>
+        ) : (
+          "Pick a Spotify playlist. It's added as a new playlist and kept in step whenever you sync."
+        )}
+      </p>
+      <div className="sync-tab-label">
+        <Icon name="user" size={16} /> From my Spotify
       </div>
-
-      <label className="check-row">
-        <input type="checkbox" checked={download} onChange={(e) => setDownload(e.target.checked)} />
-        <span>Download the songs now</span>
-        <small>Off: the playlist is added without downloading. Turn on Download on the playlist any time.</small>
-      </label>
-
-      {tab === "link" ? (
-        <form
-          className="form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (url.trim()) go("link", () => addPlaylistFromLink(url, download));
-          }}
-        >
-          <label className="field">
-            <span>Spotify playlist or album link</span>
-            <input autoFocus className="text-input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://open.spotify.com/playlist/..." />
-          </label>
-          <p className="form-hint">Works with any public playlist or album, no login needed. Private playlists need your Spotify account.</p>
-          <ErrorLine text={error} />
-          <div className="form-actions">
-            <button type="button" className="btn plain" onClick={close}>
-              Cancel
-            </button>
-            <button type="submit" className="btn primary" disabled={!url.trim() || !!busy}>
-              {busy ? <Icon name="spinner" size={16} /> : null}
-              {busy ? "Reading playlist" : "Add"}
-            </button>
-          </div>
-        </form>
-      ) : !auth.connected ? (
-        <div className="form">
+      {!auth.connected ? (
+        <div className="sync-connect">
           <p className="form-hint">Connect your Spotify account in Settings to pick from your own playlists.</p>
-          <div className="form-actions">
-            <button
-              className="btn primary"
-              onClick={() => {
-                close();
-                navigate({ kind: "settings" });
-              }}
-            >
-              Open Settings
-            </button>
-          </div>
+          <button
+            className="btn primary small"
+            onClick={() => {
+              close();
+              navigate({ kind: "settings" });
+            }}
+          >
+            Open Settings
+          </button>
         </div>
       ) : (
-        <div className="pick-list">
-          <ErrorLine text={error} />
+        <div className="pick-list sync-list">
           {!mine && !error && (
             <div className="pick-loading">
               <Icon name="spinner" size={18} /> Loading your playlists
             </div>
           )}
           {mine?.map((p) => {
-            const added = addedIds.has(p.id) || !!findBySource({ kind: "api", playlistId: p.id }) || !!findBySource({ kind: "link", url: p.url, entity: "playlist" });
+            const other = findBySource({ kind: "api", playlistId: p.id }) ?? findBySource({ kind: "link", url: p.url, entity: "playlist" });
+            const here = !!other && other.id === playlistId;
             return (
-              <button
-                key={p.id}
-                className="pick-item"
-                disabled={!!busy || added}
-                onClick={() => go(p.id, () => (p.readable ? addPlaylistFromAccount(p, download, true) : addPlaylistFromLink(p.url, download, true)), true)}
-              >
+              <button key={p.id} className="pick-item" disabled={!!busy || !!other} onClick={() => go(p.id, { kind: "account", playlist: p })}>
                 <Cover url={p.image} seed={p.id} size={44} />
                 <div className="pick-text">
                   <strong>{p.name}</strong>
                   <small>
-                    {added
-                      ? "Already added"
-                      : p.readable
-                        ? `${p.total} songs`
-                        : `By ${p.owner}. Spotify won't share songs from playlists you don't own, so this will be added by link.`}
+                    {here
+                      ? "Synced with this playlist"
+                      : other
+                        ? `Already synced with "${other.name}"`
+                        : p.readable
+                          ? `${p.total} songs`
+                          : `By ${p.owner}. Synced by link, since Spotify only shares songs from playlists you own.`}
                   </small>
                 </div>
-                {busy === p.id ? <Icon name="spinner" size={16} /> : added ? <Icon name="checkCircle" size={18} className="accent" /> : <Icon name="plus" size={18} />}
+                {busy === p.id ? <Icon name="spinner" size={16} /> : other ? <Icon name="checkCircle" size={18} className="accent" /> : <Icon name="sync" size={18} />}
               </button>
             );
           })}
         </div>
       )}
+      <ErrorLine text={error} />
+      <div className="sync-foot">
+        {linkOpen ? (
+          <form
+            className="capsule-input"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (url.trim()) go("link", { kind: "link", url: url.trim() });
+            }}
+          >
+            <Icon name="link" size={16} />
+            <input autoFocus value={url} onChange={(e) => setUrl(e.target.value)} placeholder="Paste a Spotify playlist or album link" spellCheck={false} />
+            <button type="submit" className="capsule-go" disabled={!url.trim() || !!busy} title="Sync">
+              <Icon name={busy === "link" ? "spinner" : "chevronRight"} size={18} />
+            </button>
+          </form>
+        ) : (
+          <button className="sync-link-btn" onClick={() => setLinkOpen(true)}>
+            Add from Spotify Link
+          </button>
+        )}
+      </div>
     </Modal>
   );
 }
@@ -206,8 +192,35 @@ function fromText(k: FieldKey, s: string): Meta[FieldKey] {
   return s.trim();
 }
 
+export function StarRating({ value, onChange, size = 22 }: { value: number; onChange: (v: number) => void; size?: number }) {
+  const [hover, setHover] = useState(0);
+  const shown = hover || value;
+  return (
+    <div className="stars" onMouseLeave={() => setHover(0)} role="radiogroup" aria-label="Rating">
+      {[1, 2, 3, 4, 5].map((n) => (
+        <button
+          key={n}
+          type="button"
+          className={`star ${n <= shown ? "on" : ""} ${hover && n <= hover ? "hover" : ""}`}
+          onMouseEnter={() => setHover(n)}
+          onClick={() => onChange(n === value ? 0 : n)}
+          title={n === value ? "Clear rating" : `${n} star${n === 1 ? "" : "s"}`}
+          aria-checked={n === value}
+          role="radio"
+        >
+          <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
+            <path d="M12 2.6l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.4l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z" />
+          </svg>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function EditTrackDialog({ trackId }: { trackId: string }) {
   const track = useStore((s) => s.library.tracks[trackId]);
+  const [rating, setRating] = useState(track?.rating ?? 0);
+  const [bpmText, setBpmText] = useState(track?.bpm ? String(Math.round(track.bpm)) : "");
   const base = useMemo(() => (track ? baseMeta(track) : null), [track]);
   const [values, setValues] = useState<Record<FieldKey, string>>(() => {
     const m = track ? effectiveMeta(track) : null;
@@ -220,6 +233,19 @@ function EditTrackDialog({ trackId }: { trackId: string }) {
     const overrides: Partial<Meta> = {};
     for (const f of FIELDS) if (isEdited(f.key)) (overrides as any)[f.key] = fromText(f.key, values[f.key]);
     close();
+    if ((track.rating ?? 0) !== rating) patchTrack(trackId, { rating: rating || undefined });
+    const typed = Number.parseFloat(bpmText);
+    const oldBpm = track.bpm ? String(Math.round(track.bpm)) : "";
+    if (bpmText.trim() !== oldBpm) {
+      if (typed >= 30 && typed <= 300) {
+        patchTrack(trackId, { bpm: typed, bpmManual: true, bpmNone: undefined });
+        if (track.filePath) api.writeBpm(track.filePath, Math.round(typed)).catch(() => {});
+      } else if (!bpmText.trim()) {
+        // Cleared: measure it again automatically.
+        patchTrack(trackId, { bpm: undefined, bpmManual: undefined, bpmNone: undefined });
+        queueTempo([trackId], true);
+      }
+    }
     await saveOverrides(trackId, overrides);
   };
 
@@ -247,7 +273,28 @@ function EditTrackDialog({ trackId }: { trackId: string }) {
       }
     >
       <div className="edit-layout">
-        <Cover url={values.coverUrl || undefined} seed={track.id} size={160} radius={6} />
+        <div className="edit-side">
+          <Cover url={values.coverUrl || undefined} seed={track.id} size={160} radius={6} />
+          <div className="field rating-field">
+            <span>Your rating</span>
+            <StarRating value={rating} onChange={setRating} />
+            <small className="field-hint">{rating ? `${rating} out of 5` : "Not rated"}</small>
+          </div>
+          <label className="field bpm-field">
+            <span>
+              Tempo (BPM)
+              {track.bpmManual && <em className="edited-dot">edited</em>}
+            </span>
+            <input
+              className="text-input"
+              inputMode="decimal"
+              value={bpmText}
+              placeholder={track.bpmNone ? "No steady beat" : track.status === "downloaded" ? "Measuring…" : "After download"}
+              onChange={(e) => setBpmText(e.target.value.replace(/[^0-9.]/g, ""))}
+            />
+            <small className="field-hint">Found automatically. Type one to override, or clear it to measure again.</small>
+          </label>
+        </div>
         <div className="edit-fields">
           {FIELDS.map((f) => (
             <label key={f.key} className="field">
@@ -403,7 +450,12 @@ function EditPlaylistDialog({ playlistId }: { playlistId: string }) {
   const [name, setName] = useState(p?.name ?? "");
   const [desc, setDesc] = useState(p?.description ?? "");
   const [cover, setCover] = useState<string | undefined>(p?.coverUrl);
-  const [mode, setMode] = useState<"auto" | "custom">(p?.color ? "custom" : "auto");
+  const [mode, setMode] = useState<"auto" | "custom" | "banner">(p?.banner ? "banner" : p?.color ? "custom" : "auto");
+  const [banner, setBanner] = useState<string | undefined>(p?.banner);
+  const [coverCrop, setCoverCrop] = useState<Crop | undefined>(p?.coverCrop);
+  const [bannerCrop, setBannerCrop] = useState<Crop | undefined>(p?.bannerCrop);
+  const [cropping, setCropping] = useState<"cover" | "banner" | null>(null);
+  const [album, setAlbum] = useState<string | undefined>(p?.photoAlbum);
   const [color, setColor] = useState(p?.color ?? "#3a6ea5");
   const [coverAuto, setCoverAuto] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -429,6 +481,27 @@ function EditPlaylistDialog({ playlistId }: { playlistId: string }) {
     try {
       const saved = await api.saveCover(picked);
       setCover(`local:${saved}`);
+      setCoverCrop(undefined);
+      setCropping("cover");
+    } catch (e) {
+      setError(errText(e));
+    }
+  };
+
+  const chooseAlbum = async () => {
+    const picked = await openDialog({ directory: true, multiple: false, title: "Choose a folder of pictures", defaultPath: album });
+    if (typeof picked === "string") setAlbum(picked);
+  };
+
+  const chooseBanner = async () => {
+    setError(null);
+    const picked = await openDialog({ multiple: false, title: "Choose a banner image", filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "gif", "bmp"] }] });
+    if (!picked || Array.isArray(picked)) return;
+    try {
+      const saved = await api.saveCover(picked);
+      setBanner(`local:${saved}`);
+      setBannerCrop(undefined);
+      setCropping("banner");
     } catch (e) {
       setError(errText(e));
     }
@@ -440,6 +513,10 @@ function EditPlaylistDialog({ playlistId }: { playlistId: string }) {
       description: desc,
       coverUrl: cover !== p.coverUrl ? cover ?? null : undefined,
       color: mode === "custom" ? color : null,
+      banner: mode === "banner" && banner ? banner : null,
+      coverCrop: cover ? coverCrop ?? null : null,
+      bannerCrop: mode === "banner" && banner ? bannerCrop ?? null : null,
+      photoAlbum: album ?? null,
     });
     close();
   };
@@ -461,25 +538,42 @@ function EditPlaylistDialog({ playlistId }: { playlistId: string }) {
       }
     >
       <div className="edit-pl">
-        <div className="edit-pl-cover" style={{ background: `linear-gradient(160deg, ${preview}, #121212)` }}>
+        <div className="edit-pl-side">
+        <div
+          className={`edit-pl-cover ${mode === "banner" && banner ? "with-banner" : ""}`}
+          style={
+            mode === "banner" && banner
+              ? undefined
+              : { background: `linear-gradient(160deg, ${preview}, #121212)` }
+          }
+        >
+          {mode === "banner" && banner && <CroppedImage url={banner} crop={bannerCrop} className="edit-pl-banner-img" />}
           <button className="edit-pl-img" onClick={chooseImage} title="Choose image">
             {isLiked && !cover ? (
               <div className="cover cover-liked" style={{ width: 180, height: 180, borderRadius: 6 }}>
                 <Icon name="heart" size={64} />
               </div>
             ) : (
-              <Cover url={cover} seed={p.id} size={180} radius={6} />
+              <Cover url={cover} seed={p.id} size={180} radius={6} crop={coverCrop} />
             )}
             <span className="edit-pl-img-over">
               <Icon name="pencil" size={36} />
               <span>Choose image</span>
             </span>
           </button>
-          {cover && p.custom?.cover && cover === p.coverUrl && (
-            <button className="link-btn" onClick={() => setCover(undefined)}>
-              Remove custom image
-            </button>
-          )}
+        </div>
+          <div className="edit-pl-links">
+            {cover && (
+              <button className="link-btn" onClick={() => setCropping("cover")}>
+                Adjust image
+              </button>
+            )}
+            {cover && p.custom?.cover && cover === p.coverUrl && (
+              <button className="link-btn" onClick={() => setCover(undefined)}>
+                Remove custom image
+              </button>
+            )}
+          </div>
         </div>
         <div className="edit-pl-fields">
           <label className="field">
@@ -502,16 +596,76 @@ function EditPlaylistDialog({ playlistId }: { playlistId: string }) {
               <button className={mode === "custom" ? "on" : ""} onClick={() => setMode("custom")}>
                 Custom
               </button>
+              <button className={mode === "banner" ? "on" : ""} onClick={() => setMode("banner")}>
+                Banner
+              </button>
             </div>
           </div>
           {mode === "custom" ? (
             <ColorWheel value={color} onChange={setColor} size={168} />
+          ) : mode === "banner" ? (
+            <div className="banner-pick">
+              <button className="banner-drop" onClick={() => (banner ? setCropping("banner") : chooseBanner())} title={banner ? "Adjust image" : "Choose image"}>
+                {banner && <CroppedImage url={banner} crop={bannerCrop} />}
+                {!banner && (
+                  <>
+                    <Icon name="import" size={22} />
+                    <span>Choose a banner image</span>
+                  </>
+                )}
+              </button>
+              <p className="form-hint">
+                A wide image works best (around 1600 × 500). GIFs play. It replaces the background at the top of the playlist.
+                {banner && (
+                  <>
+                    {" "}
+                    <button className="link-btn" onClick={() => setCropping("banner")}>
+                      Adjust
+                    </button>{" "}
+                    <button className="link-btn" onClick={chooseBanner}>
+                      Change
+                    </button>{" "}
+                    <button className="link-btn" onClick={() => setBanner(undefined)}>
+                      Remove
+                    </button>
+                  </>
+                )}
+              </p>
+            </div>
           ) : (
             <p className="form-hint">The color follows the cover, and changes when the cover does.</p>
           )}
+          <div className="field">
+            <span>Photo album</span>
+            {album ? (
+              <div className="photo-album-pick">
+                <Icon name="image" size={18} />
+                <span className="path" title={album}>
+                  <bdi>{album}</bdi>
+                </span>
+                <button className="link-btn" onClick={chooseAlbum}>
+                  Change
+                </button>
+                <button className="link-btn" onClick={() => setAlbum(undefined)}>
+                  Remove
+                </button>
+              </div>
+            ) : (
+              <button className="btn outline small photo-album-add" onClick={chooseAlbum}>
+                <Icon name="image" size={16} /> Add photo album
+              </button>
+            )}
+            <small className="field-hint">A folder of pictures (GIFs too) to flip through while this playlist plays. Offbeat shows them from the folder; nothing is copied.</small>
+          </div>
           <ErrorLine text={error} />
         </div>
       </div>
+      {cropping === "cover" && cover && (
+        <CropEditor url={cover} aspect={1} value={coverCrop} onCancel={() => setCropping(null)} onDone={(c) => (setCoverCrop(c), setCropping(null))} />
+      )}
+      {cropping === "banner" && banner && (
+        <CropEditor url={banner} aspect={16 / 5} value={bannerCrop} onCancel={() => setCropping(null)} onDone={(c) => (setBannerCrop(c), setCropping(null))} />
+      )}
     </Modal>
   );
 }

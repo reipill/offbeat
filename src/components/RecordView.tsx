@@ -1,16 +1,48 @@
 // The record player page: a spinning record (half off the right edge) over a music staff.
-// A white wave scrolls across the staff at the song's tempo, taller where the music is louder.
-// Dynamics and "rit." / "accel." come from the song's loudness and tempo.
+// A white wave scrolls across the staff at the song's tempo, taller where the music is louder
+// (read live from the audio).
 // Drag the record to scratch (downloaded songs only).
-import { useEffect, useRef, useState } from "react";
-import { analyze, envAt, tempoAt, type Analysis } from "../analysis";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { analyze, type Analysis } from "../analysis";
+import { liveLevel } from "../live";
 import { Icon } from "../icons";
 import { effectiveMeta, resolveImage } from "../meta";
 import { getAudio } from "../player";
 import { prepareScratch } from "../scratch";
-import { drag as spinDrag, grab, isManual, nudge, release, setRecordViewOpen, spin } from "../spin";
+import { drag as spinDrag, grab, isManual, manualTime, nudge, release, setRecordViewOpen, spin } from "../spin";
 import { set, useCurrentTrack, useStore } from "../store";
 import { useCoverColor } from "./common";
+import { activeLine, useLyrics } from "./LyricsView";
+import type { Track } from "../types";
+
+/**
+ * The current lyric line under the staff. Lines sit side by side and slide left as the song
+ * goes, with a wide gap so the next line has room. Only for lyrics with timestamps.
+ */
+function LyricTicker({ track, left, width, top }: { track: Track | undefined; left: number; width: number; top: number }) {
+  const { lyrics } = useLyrics(track);
+  const position = useStore((s) => s.player.position);
+  const row = useRef<HTMLDivElement>(null);
+  const [tx, setTx] = useState(0);
+  const lines = lyrics?.synced ?? null;
+  const cur = lyrics && lines ? activeLine(lyrics, position) : -1;
+  useLayoutEffect(() => {
+    const el = row.current?.children[Math.max(0, cur)] as HTMLElement | undefined;
+    setTx(el ? -el.offsetLeft : 0);
+  }, [cur, lines, width]);
+  if (!lines?.length || width < 160) return null;
+  return (
+    <div className="rv-lyrics" style={{ left, width, top }}>
+      <div className="rv-lyrics-row" ref={row} style={{ transform: `translateX(${tx}px)`, gap: Math.max(80, width * 0.35) }}>
+        {lines.map((l, i) => (
+          <span key={i} className={i === cur ? "on" : i < cur ? "past" : "next"}>
+            {l.text || "\u266A"}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 
 function QuarterNote({ size = 18 }: { size?: number }) {
@@ -56,6 +88,10 @@ function Record({ closing }: { closing: boolean }) {
   const [an, setAn] = useState<Analysis | null>(null);
   const [anState, setAnState] = useState<"idle" | "loading" | "done" | "none">("idle");
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const anRef = useRef<Analysis | null>(null);
+  anRef.current = an;
+  const trackIdRef = useRef("");
+  trackIdRef.current = track?.id ?? "";
   const wrapRef = useRef<HTMLDivElement>(null);
   const discRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 1200, h: 700 });
@@ -68,7 +104,7 @@ function Record({ closing }: { closing: boolean }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Tempo and loudness (downloaded songs only).
+  // Tempo (downloaded songs only).
   useEffect(() => {
     setAn(null);
     if (!track?.filePath) {
@@ -82,9 +118,12 @@ function Record({ closing }: { closing: boolean }) {
       setAn(a);
       setAnState(a ? "done" : "none");
     });
-    prepareScratch(track);
+    // Scratch audio is prepared a moment later, after the open animation.
+    const t = track;
+    const prep = window.setTimeout(() => prepareScratch(t), 900);
     return () => {
       alive = false;
+      window.clearTimeout(prep);
     };
   }, [track?.id, track?.filePath]);
 
@@ -105,9 +144,17 @@ function Record({ closing }: { closing: boolean }) {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d")!;
-    const audio = getAudio();
-    const css = getComputedStyle(document.documentElement);
-    const highlight = css.getPropertyValue("--highlight").trim() || "#ffffff";
+    // The wave is a strip of "tape": each frame the tape moves by (song time passed × speed),
+    // and the live loudness is written onto it. When the tempo becomes known the speed eases
+    // toward it, so the wave just speeds up or slows down instead of jumping.
+    type Sample = { x: number; ph: number; v: number };
+    const tape: Sample[] = [];
+    let tapePos = 0;
+    let phase = 0;
+    let speed = 0;
+    let rad = 0;
+    let lastNow = -1;
+    let lastId = "";
     const off = document.createElement("canvas");
     const octx = off.getContext("2d")!;
     let raf = 0;
@@ -152,26 +199,41 @@ function Record({ closing }: { closing: boolean }) {
 
       // ---- timing: a sixteenth is wide enough that neighbouring notes never touch,
       // so faster songs scroll faster.
-      const now = audio.currentTime || 0;
-      const bpm = an?.bpm ?? 120;
+      const audio = getAudio();
+      // While the record is spun by hand, follow the hand's position every frame (the audio
+      // element is only moved now and then, which would make the wave stutter).
+      const now = manualTime() ?? (audio.currentTime || 0);
+      const a0 = anRef.current;
+      const bpm = a0?.bpm ?? 120;
       const period = 60 / bpm;
-      const offset = an?.bpm ? an.offset : 0;
       const beatPx = gap * 7.6;
-      const v = beatPx / period;
-      const xAt = (t: number) => spawnX - (now - t) * v;
-      const tLeft = now - (spawnX - startX + gap * 4) / v;
-      const alphaAt = (x: number) => Math.max(0, Math.min(1, (x - startX) / 70)) * Math.max(0, Math.min(1, (spawnX - x) / 30 + 0.2));
-
-      // Dynamics and tempo markings every four beats (downloaded songs only).
-      if (an) {
-        const k0 = Math.max(0, Math.floor((tLeft - offset) / period));
-        const k1 = Math.floor((now - offset) / period);
-        for (let k = k0 + ((4 - (k0 % 4)) % 4); k <= k1; k += 4) {
-          const x = xAt(offset + k * period);
-          drawMarks(k / 4, x - gap * 0.6, alphaAt(x));
-        }
+      const targetSpeed = beatPx / period;
+      const targetRad = (2 * Math.PI * 2) / period;
+      if (!speed) (speed = targetSpeed), (rad = targetRad);
+      speed += (targetSpeed - speed) * 0.04;
+      rad += (targetRad - rad) * 0.04;
+      const id = trackIdRef.current;
+      const manual = isManual();
+      let dt = lastNow < 0 ? 0 : now - lastNow;
+      // A seek or skip within the song: the strip simply carries on from where it is.
+      if (!manual && (dt < -0.3 || dt > 1.5)) dt = 0;
+      if (id !== lastId) {
+        // New song: the strip keeps flowing; only the time jumps.
+        dt = 0;
+        lastId = id;
       }
-
+      lastNow = now;
+      if (dt !== 0) {
+        tapePos += dt * speed;
+        phase += dt * rad;
+        if (dt < 0) {
+          // Spinning backwards by hand rewinds the strip.
+          while (tape.length && tape[tape.length - 1].x > tapePos) tape.pop();
+        }
+        if (!tape.length || tapePos - tape[tape.length - 1].x >= 2) tape.push({ x: tapePos, ph: phase, v: liveLevel() });
+        const keep = tapePos - (spawnX + 40);
+        while (tape.length > 2 && tape[0].x < keep) tape.shift();
+      }
       drawWave();
 
       // ------------------------------------------------------------------ wave
@@ -183,24 +245,23 @@ function Record({ closing }: { closing: boolean }) {
         const x0 = startX - gap * 2;
         const x1 = spawnX;
         if (x1 <= x0) return;
-        const radPerSec = (2 * Math.PI * 2) / period;
-        const loud = (t: number) => {
-          if (t < 0) return 0;
-          if (an) {
-            let sum = 0;
-            for (let j = -2; j <= 2; j++) sum += envAt(an, t + j * 0.025);
-            return sum / 5;
-          }
-          return local ? 0.15 : 0.3 + 0.1 * Math.sin(t * 0.9); // streamed songs: a gentle idle wave
-        };
-        const texture = (t: number) => (an ? Math.min(1, Math.abs(envAt(an, t + 0.04) - envAt(an, t - 0.04)) * 6) : 0.25);
         const pts: [number, number][] = [];
-        for (let x = x0; x <= x1 + 0.5; x += 3) {
-          const t = now - (x1 - x) / v;
-          const ph = (t - offset) * radPerSec;
-          const shape = Math.sin(ph) * 0.8 + Math.sin(ph * 2.03 + 1.3) * 0.2 * (0.4 + texture(t));
-          pts.push([x, mid - gap * 2.4 * Math.max(0.04, loud(t)) * shape]);
+        const n = tape.length;
+        if (n >= 2) {
+          for (let i = 0; i < n; i++) {
+            const smp = tape[i];
+            const x = x1 - (tapePos - smp.x);
+            if (x < x0 - 4) continue;
+            let loud = 0;
+            let cnt = 0;
+            for (let j = Math.max(0, i - 3); j <= Math.min(n - 1, i + 3); j++) (loud += tape[j].v), cnt++;
+            loud /= cnt;
+            const tex = Math.min(1, Math.abs((tape[Math.min(n - 1, i + 2)].v ?? 0) - (tape[Math.max(0, i - 2)].v ?? 0)) * 6);
+            const shape = Math.sin(smp.ph) * 0.8 + Math.sin(smp.ph * 2.03 + 1.3) * 0.2 * (0.4 + tex);
+            pts.push([Math.min(x1, x), mid - gap * 2.4 * Math.max(0.04, loud) * shape]);
+          }
         }
+        if (pts.length < 2) return; // nothing heard yet
 
         const dprNow = window.devicePixelRatio || 1;
         if (off.width !== canvas!.width || off.height !== canvas!.height) {
@@ -219,8 +280,9 @@ function Record({ closing }: { closing: boolean }) {
         };
         // Fill underneath, fading out as it goes lower.
         trace();
-        octx.lineTo(x1, fadeBottom);
-        octx.lineTo(x0, fadeBottom);
+        // The glow under the wave starts where the wave starts (not at the clef).
+        octx.lineTo(pts[pts.length - 1][0], fadeBottom);
+        octx.lineTo(pts[0][0], fadeBottom);
         octx.closePath();
         const fill = octx.createLinearGradient(0, fadeTop, 0, fadeBottom);
         fill.addColorStop(0, "rgba(255,255,255,0.34)");
@@ -249,72 +311,11 @@ function Record({ closing }: { closing: boolean }) {
         ctx.drawImage(off, 0, 0, W, H);
       }
 
-      // ------------------------------------------------------------------ markings
-      function level(val: number) {
-        return val < 0.16 ? "pp" : val < 0.3 ? "p" : val < 0.45 ? "mp" : val < 0.6 ? "mf" : val < 0.78 ? "f" : "ff";
-      }
-      function barLoud(b: number) {
-        const t0 = offset + b * 4 * period;
-        let s0 = 0;
-        for (let j = 0; j < 8; j++) s0 += an ? envAt(an, t0 + (j + 0.5) * (period / 2)) : 0;
-        return s0 / 8;
-      }
-      function tempoMark(b: number): "rit." | "accel." | null {
-        if (!an?.bpm) return null;
-        const t0 = offset + b * 4 * period;
-        const cur = tempoAt(an, t0);
-        const prev = tempoAt(an, t0 - 8);
-        if (!cur || !prev) return null;
-        const ratio = cur / prev;
-        return ratio < 0.965 ? "rit." : ratio > 1.035 ? "accel." : null;
-      }
-      function drawMarks(b: number, x: number, a: number) {
-        if (b < 0 || a <= 0) return;
-        ctx.save();
-        ctx.globalAlpha = a;
-        ctx.fillStyle = "rgba(255,255,255,0.92)";
-        const lv = level(barLoud(b));
-        if (b === 0 || level(barLoud(b - 1)) !== lv) {
-          ctx.font = `italic bold ${gap * 1.35}px "Times New Roman", Georgia, serif`;
-          ctx.fillText(lv, x, mid + gap * 4.6);
-        } else {
-          const d0 = barLoud(b) - barLoud(b - 1);
-          if (Math.abs(d0) > 0.06) {
-            const len = beatPx * 3.2;
-            const y = mid + gap * 4.2;
-            ctx.strokeStyle = "rgba(255,255,255,0.75)";
-            ctx.lineWidth = 1.3;
-            ctx.beginPath();
-            if (d0 > 0) {
-              ctx.moveTo(x + len, y - gap * 0.45);
-              ctx.lineTo(x, y);
-              ctx.lineTo(x + len, y + gap * 0.45);
-            } else {
-              ctx.moveTo(x, y - gap * 0.45);
-              ctx.lineTo(x + len, y);
-              ctx.lineTo(x, y + gap * 0.45);
-            }
-            ctx.stroke();
-          }
-        }
-        const tm = tempoMark(b);
-        const prevTm = b > 0 ? tempoMark(b - 1) : null;
-        if (tm !== prevTm) {
-          ctx.font = `italic ${gap * 1.2}px "Times New Roman", Georgia, serif`;
-          const label = tm ?? (prevTm ? "a tempo" : null);
-          if (label) {
-            ctx.fillStyle = tm ? highlight : "rgba(255,255,255,0.85)";
-            ctx.fillText(label, x, mid - gap * 4.2);
-          }
-        }
-        ctx.restore();
-      }
-
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
-  }, [an, size, S, recLeft, track?.id, local]);
+  }, [size, S, recLeft]);
 
   // ------------------------------------------------------------------ scratching
   const center = () => {
@@ -361,6 +362,13 @@ function Record({ closing }: { closing: boolean }) {
           <div className="rv-spindle" />
         </div>
         <Tonearm w={size.w} h={size.h} r={S / 2} down={playing || isManual()} />
+        {(() => {
+          // Same layout numbers as the staff drawn on the canvas.
+          const gap = Math.max(14, Math.min(26, size.h / 20));
+          const startX = 36 + gap * 3.4;
+          const endX = recLeft + S * 0.08 - gap;
+          return <LyricTicker track={track} left={startX} width={endX - startX} top={size.h / 2 + gap * 3.6} />;
+        })()}
       </div>
       <div className="rv-info">
         <button className="rv-close" onClick={close} title="Close (Esc)">
@@ -393,8 +401,7 @@ function Record({ closing }: { closing: boolean }) {
 }
 
 /**
- * A decorative tonearm resting on the visible half of the record: primary color with
- * secondary-color accents. While playing it trembles very slightly and now and then bounces
+ * A decorative tonearm resting on the visible half of the record, in the theme's primary color. While playing it trembles very slightly and now and then bounces
  * a little, like a stylus riding the grooves; it lifts when paused.
  */
 function Tonearm({ w, h, r, down }: { w: number; h: number; r: number; down: boolean }) {

@@ -9,6 +9,8 @@ import { TopSearch } from "./components/TopSearch";
 import { Titlebar } from "./components/Titlebar";
 import { ToolSetup } from "./components/ToolSetup";
 import { UpdateBanner } from "./components/UpdateBanner";
+import { Tutorial } from "./components/Tutorial";
+import { PhotoAlbumView } from "./components/PhotoAlbum";
 import { Dialogs } from "./components/Dialogs";
 import { HomeView } from "./components/HomeView";
 import { PlayerBar } from "./components/PlayerBar";
@@ -85,7 +87,7 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (useStore.getState().recapOpen) return;
+      if (useStore.getState().recapOpen || useStore.getState().tutorialOpen) return;
       if (e.code === "Space") {
         e.preventDefault();
         toggle();
@@ -130,9 +132,11 @@ export default function App() {
       <Dialogs />
       <PromptDialog />
       <RecordView />
+      <PhotoAlbumView />
       <RecapStories />
       <ContextMenu />
       <UpdateBanner />
+      <Tutorial />
       <Toasts />
       <Tooltips />
     </div>

@@ -5,6 +5,13 @@ import { uid } from "./meta";
 import { get, set } from "./store";
 import type { Recap, RecapEntry } from "./types";
 
+/**
+ * The design new recaps are made with. Recaps remember their design, so changing this only
+ * affects recaps made from now on. Recaps from before designs were recorded use the fallback.
+ */
+export const CURRENT_RECAP_DESIGN = "leather-1";
+export const RECAP_DESIGN_FALLBACK = "leather-1";
+
 interface RecapFile {
   recaps: Recap[];
   /** Years whose "your recap is ready" popup was already shown. */
@@ -83,6 +90,7 @@ export async function buildRecap(year: number, dev = false): Promise<Recap> {
     id: uid(),
     year,
     createdAt: new Date().toISOString(),
+    design: CURRENT_RECAP_DESIGN,
     dev: dev || undefined,
     totalMs,
     songCount: tracks.length,
@@ -98,10 +106,10 @@ export async function buildRecap(year: number, dev = false): Promise<Recap> {
   };
 }
 
-/** The recap year that is "out" right now: Dec 31 shows this year's, January shows last year's. */
+/** The recap year that is "out" right now: from Dec 31 through Jan 4 (shown on Home's banner). */
 export function recapSeason(d = new Date()): number | null {
   if (d.getMonth() === 11 && d.getDate() === 31) return d.getFullYear();
-  if (d.getMonth() === 0) return d.getFullYear() - 1;
+  if (d.getMonth() === 0 && d.getDate() <= 4) return d.getFullYear() - 1;
   return null;
 }
 

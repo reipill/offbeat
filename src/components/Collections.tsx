@@ -1,15 +1,16 @@
 // Album, Daily Mix, Discover Weekly, library grid and folder pages.
 import { useEffect, useMemo, useState } from "react";
-import { addCatalogTrack, createFolder, createLocalPlaylist, importStream, renameFolder } from "../actions";
+import { addCatalogTrack, createFolder, createLocalPlaylist, importStream, renameFolder, toggleSaveAlbum } from "../actions";
 import { albumTracklist, libraryAlbums, norm, type CatalogTrack } from "../albums";
 import { Icon } from "../icons";
-import { effectiveMeta, formatDuration, formatLongDuration, plural } from "../meta";
+import { effectiveMeta, formatDuration, formatLongDuration, plural, trackDuration } from "../meta";
 import { dailyMixes, getDiscover, loadDiscover, onDiscover } from "../mixes";
 import { currentTrackId, playList, toggle } from "../player";
 import { get, navigate, openMenu, useStore } from "../store";
 import type { Track } from "../types";
 import { Cover, IconButton, useCoverColor } from "./common";
-import { Card, DiscoverArt, FolderCard, MixArt, PlaylistCard } from "./Cards";
+import { AlbumCard, Card, DiscoverArt, FolderCard, MixArt, PlaylistCard } from "./Cards";
+import { useFocusRow } from "./TrackTable";
 import { Header, PlayButton } from "./PlaylistView";
 import { buildMenu, TrackTable } from "./TrackTable";
 
@@ -24,6 +25,8 @@ export function AlbumView({ albumKey }: { albumKey: string }) {
   const album = libraryAlbums(library).get(albumKey);
   const [list, setList] = useState<CatalogTrack[] | null | undefined>(undefined);
   const color = useCoverColor(album?.cover, albumKey);
+  const saved = useStore((s) => !!s.library.savedAlbums?.some((a) => a.key === albumKey));
+  const tableRef = useFocusRow(list);
 
   useEffect(() => {
     if (!album) return;
@@ -57,7 +60,7 @@ export function AlbumView({ albumKey }: { albumKey: string }) {
 
   if (!album) return <div className="view-empty">None of this album's songs are downloaded anymore.</div>;
   const ids = rows.filter((r) => r.kind === "have").map((r) => (r as any).track.id as string);
-  const total = rows.reduce((a, r) => a + (r.kind === "have" ? r.track.source.durationMs : r.c.durationMs), 0);
+  const total = rows.reduce((a, r) => a + (r.kind === "have" ? trackDuration(r.track) : r.c.durationMs), 0);
   const missing = rows.filter((r) => r.kind === "missing" && !r.track) as Extract<AlbumRow, { kind: "missing" }>[];
   const contextId = `album:${albumKey}`;
   const play = (id: string) => (currentTrackId() === id ? toggle() : playList(contextId, ids, id));
@@ -82,12 +85,20 @@ export function AlbumView({ albumKey }: { albumKey: string }) {
       <div className="view-body">
         <div className="action-bar">
           <PlayButton contextId={contextId} ids={ids} />
+          <IconButton
+            icon={saved ? "checkCircle" : "plus"}
+            label={saved ? "Remove from Your Library" : "Save to Your Library"}
+            active={saved}
+            size={28}
+            className={saved ? "saved-toggle on" : "saved-toggle"}
+            onClick={() => toggleSaveAlbum(album)}
+          />
           {missing.length > 0 && (
             <IconButton icon="downloadCircle" label={`Download the ${plural(missing.length, "missing song")}`} size={30} onClick={() => missing.forEach((r) => addCatalogTrack(r.c))} />
           )}
           {list === undefined && <Icon name="spinner" size={18} className="dim" />}
         </div>
-        <div className="track-table album-table">
+        <div className="track-table album-table" ref={tableRef}>
           <div className="track-row track-head">
             <span className="col-num">#</span>
             <span className="col-title">Title</span>
@@ -104,6 +115,7 @@ export function AlbumView({ albumKey }: { albumKey: string }) {
               return (
                 <div
                   key={t.id}
+                  data-track-id={t.id}
                   className={`track-row ${current ? "current" : ""}`}
                   onDoubleClick={() => play(t.id)}
                   onContextMenu={(e) => (e.preventDefault(), openMenu(e, buildMenu([t.id], undefined, contextId, ids)))}
@@ -121,7 +133,7 @@ export function AlbumView({ albumKey }: { albumKey: string }) {
                     </span>
                   </span>
                   <span className="col-status" />
-                  <span className="col-dur">{formatDuration(t.source.durationMs)}</span>
+                  <span className="col-dur">{formatDuration(trackDuration(t))}</span>
                 </div>
               );
             }
@@ -178,7 +190,7 @@ export function MixView({ index }: { index: number }) {
   const color = useCoverColor(mix?.covers[0], `mix${index}`);
   if (!mix) return <div className="view-empty">This mix isn't available. Download a few more songs.</div>;
   const rows = mix.trackIds.map((id) => library.tracks[id]).filter(Boolean).map((track) => ({ track }));
-  const total = rows.reduce((a, r) => a + r.track.source.durationMs, 0);
+  const total = rows.reduce((a, r) => a + trackDuration(r.track), 0);
   return (
     <div className="view" style={{ ["--header" as any]: color }}>
       <Header
@@ -226,6 +238,7 @@ export function DiscoverView() {
   useEffect(() => {
     loadDiscover();
   }, []);
+  const tableRef = useFocusRow(d.items.length);
   const ids = d.items.map((c) => `yt:${c.videoId}`);
   const play = (id: string) => (currentTrackId() === id ? toggle() : playList("discover", ids, id));
   const importMenu = (e: React.MouseEvent, id: string) =>
@@ -261,7 +274,7 @@ export function DiscoverView() {
             <span>{d.error}</span>
           </div>
         )}
-        <div className="track-table discover-table">
+        <div className="track-table discover-table" ref={tableRef}>
           {d.items.map((c, i) => {
             const id = `yt:${c.videoId}`;
             const t = tracks[id] ?? streams[id];
@@ -270,7 +283,7 @@ export function DiscoverView() {
             const current = playingId === id;
             const inLib = !!tracks[id];
             return (
-              <div key={id} className={`track-row ${current ? "current" : ""}`} onDoubleClick={() => play(id)}>
+              <div key={id} data-track-id={id} className={`track-row ${current ? "current" : ""}`} onDoubleClick={() => play(id)}>
                 <span className="col-num">
                   <span className="num">{current && isPlaying ? <Icon name="volume" size={16} className="accent" /> : i + 1}</span>
                   <button className="row-play" onClick={() => play(id)} aria-label="Play">
@@ -297,7 +310,7 @@ export function DiscoverView() {
                     </button>
                   )}
                 </span>
-                <span className="col-dur">{formatDuration(t.source.durationMs)}</span>
+                <span className="col-dur">{formatDuration(trackDuration(t))}</span>
               </div>
             );
           })}
@@ -315,6 +328,8 @@ export function LibraryView() {
   const liked = library.playlists.find((p) => p.source.kind === "liked");
   const folders = (library.folders ?? []).filter((f) => !f.parentId).sort((a, b) => a.order - b.order);
   const loose = library.playlists.filter((p) => p.source.kind !== "liked" && !p.folderId);
+  const albums = libraryAlbums(library);
+  const savedAlbums = [...(library.savedAlbums ?? [])].sort((a, b) => b.savedAt.localeCompare(a.savedAt));
   return (
     <div className="view grid-page">
       <h1 className="page-title">Your Library</h1>
@@ -337,6 +352,20 @@ export function LibraryView() {
         {loose.map((p) => (
           <PlaylistCard key={p.id} p={p} />
         ))}
+        {savedAlbums.map((a) => {
+          const info = albums.get(a.key);
+          return info ? (
+            <AlbumCard key={a.key} a={info} sub={`Album · ${info.artist}`} />
+          ) : (
+            <Card
+              key={a.key}
+              art={<Cover url={a.cover} seed={a.key} size={0} radius={6} className="fill" />}
+              title={a.name}
+              sub={`Album · ${a.artist}`}
+              onClick={() => navigate({ kind: "album", key: a.key })}
+            />
+          );
+        })}
       </div>
     </div>
   );

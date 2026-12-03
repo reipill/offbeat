@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { createLocalPlaylist, importMusic, syncAll } from "../actions";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createLocalPlaylist, importMusic, installDownloadTools, syncAll } from "../actions";
 import { libraryAlbums, onGenres, type AlbumInfo } from "../albums";
 import { Icon } from "../icons";
 import { effectiveMeta, plural } from "../meta";
@@ -227,13 +227,16 @@ export function HomeView() {
     if (Object.values(tracks).some((t) => t.status === "downloaded")) loadDiscover();
   }, []);
 
-  // Hero: the recap while it's out, otherwise a random album (picked once per visit).
+  // Hero: the recap while it's out, otherwise a random album. Picked once per visit to Home,
+  // so songs finishing downloads don't keep swapping it.
   const season = recapSeason();
   const seasonRecap = season != null ? officialRecap(season) : undefined;
-  const heroAlbum = useMemo(() => {
+  const heroKey = useRef<string | null>(null);
+  if (!heroKey.current || !albums.has(heroKey.current)) {
     const list = [...albums.values()].filter((a) => a.cover);
-    return list.length ? list[Math.floor(Math.random() * list.length)] : undefined;
-  }, [albums.size]);
+    heroKey.current = list.length ? list[Math.floor(Math.random() * list.length)].key : null;
+  }
+  const heroAlbum = heroKey.current ? albums.get(heroKey.current) : undefined;
 
   const recentlyPlayed = recent.slice(0, 12).map(recentCard).filter(Boolean);
 
@@ -247,14 +250,34 @@ export function HomeView() {
       .map((x) => x.a);
   }, [albums, recent.length]);
 
-  // Played a lot before, but not in the last few days.
+  // Playlists and albums you haven't played in a while: ones you used to play a lot first,
+  // then ones you haven't played in a long time (or at all).
   const jumpBack = useMemo(() => {
-    const cutoff = Date.now() - 3 * 86400000;
-    return recent
-      .filter((r) => new Date(r.at).getTime() < cutoff && r.kind !== "track")
-      .sort((a, b) => (b.total ?? b.count) - (a.total ?? a.count))
-      .slice(0, 12);
-  }, [recent]);
+    const cutoff = Date.now() - 4 * 86400000;
+    const lastPlayed = new Map(recent.filter((r) => r.kind === "playlist" || r.kind === "album").map((r) => [`${r.kind}:${r.id}`, r]));
+    const items: { kind: "playlist" | "album"; id: string; score: number }[] = [];
+    for (const p of playlists) {
+      if (!p.entries.some((e) => tracks[e.trackId]?.status === "downloaded")) continue;
+      const r = lastPlayed.get(`playlist:${p.id}`);
+      const at = r ? new Date(r.at).getTime() : new Date(p.createdAt).getTime();
+      if (at > cutoff) continue;
+      items.push({ kind: "playlist", id: p.id, score: (r?.total ?? r?.count ?? 0) * 10 + (cutoff - at) / 86400000 });
+    }
+    for (const a of albums.values()) {
+      if (a.trackIds.length < 2) continue;
+      const r = lastPlayed.get(`album:${a.key}`);
+      const added = Math.min(...a.trackIds.map((id) => new Date(tracks[id]?.addedAt ?? Date.now()).getTime()));
+      const at = r ? new Date(r.at).getTime() : added;
+      if (at > cutoff) continue;
+      items.push({ kind: "album", id: a.key, score: (r?.total ?? r?.count ?? 0) * 10 + (cutoff - at) / 86400000 });
+    }
+    return items
+      .sort((x, y) => y.score - x.score)
+      .slice(0, 12)
+      .map((x) => ({ kind: x.kind, id: x.id, at: "", count: 0 }) as RecentItem);
+  }, [recent, playlists, albums]);
+  const dlTools = useStore((s) => s.dlTools);
+  const toolInstall = useStore((s) => s.toolInstall);
 
   const myPlaylists = playlists.filter((p) => p.source.kind !== "liked");
   const sortedRecaps = [...recaps].sort((a, b) => b.year - a.year || b.createdAt.localeCompare(a.createdAt));
@@ -278,17 +301,35 @@ export function HomeView() {
         )}
         <div className="home-actions">
           {hasSynced && <IconButton icon={syncing ? "spinner" : "sync"} label="Sync all playlists" size={22} onClick={syncAll} disabled={syncing} />}
-          <IconButton icon="import" label="Import music from your computer" size={22} onClick={() => importMusic("files")} />
-          <button className="btn outline" onClick={() => createLocalPlaylist()}>
+          <span data-tour="import">
+            <IconButton icon="import" label="Import music from your computer" size={22} onClick={() => importMusic("files")} />
+          </span>
+          <button className="btn primary" data-tour="create-playlist" onClick={() => createLocalPlaylist()}>
             <Icon name="note" size={18} />
             <span>Create playlist</span>
           </button>
-          <button className="btn primary" onClick={() => set({ dialog: { kind: "addPlaylist" } })}>
-            <Icon name="plus" size={18} />
-            <span>Add from Spotify</span>
-          </button>
         </div>
       </div>
+
+      {dlTools && (!dlTools.ytDlp || !dlTools.deno) && (
+        <div className="tools-banner">
+          <Icon name="download" size={20} />
+          <div>
+            <strong>Get the download tools</strong>
+            <small>
+              {toolInstall?.error
+                ? `Couldn't download: ${toolInstall.error}`
+                : toolInstall
+                  ? `Downloading ${toolInstall.tool === "deno" ? "Deno" : "yt-dlp"}${toolInstall.total ? ` · ${Math.round((toolInstall.received / toolInstall.total) * 100)}%` : "…"}`
+                  : "Offbeat uses yt-dlp and Deno (free, about 60 MB) to download and stream songs. One click, nothing to set up."}
+            </small>
+          </div>
+          <button className="btn primary small" disabled={!!toolInstall && !toolInstall.error} onClick={() => installDownloadTools()}>
+            {toolInstall && !toolInstall.error ? <Icon name="spinner" size={14} /> : null}
+            {toolInstall?.error ? "Try again" : toolInstall ? "Downloading" : "Download"}
+          </button>
+        </div>
+      )}
 
       {seasonRecap ? <RecapHero recap={seasonRecap} /> : heroAlbum ? <AlbumHero album={heroAlbum} /> : null}
 
@@ -296,10 +337,15 @@ export function HomeView() {
         <div className="home-empty">
           <Icon name="note" size={48} />
           <h2>Nothing here yet</h2>
-          <p>Add a Spotify playlist by link, or connect your Spotify account in Settings to pick from your own playlists.</p>
-          <button className="btn primary" onClick={() => set({ dialog: { kind: "addPlaylist" } })}>
-            Add playlist
-          </button>
+          <p>Import music from your computer or create a playlist. Right-click a playlist in Your Library to sync it with a Spotify playlist.</p>
+          <div className="form-actions center">
+            <button className="btn outline" onClick={() => importMusic("files")}>
+              Import music
+            </button>
+            <button className="btn primary" onClick={() => createLocalPlaylist()}>
+              Create playlist
+            </button>
+          </div>
         </div>
       ) : (
         <>

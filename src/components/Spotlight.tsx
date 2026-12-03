@@ -3,11 +3,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { addSongFromSpotifyLink, addSongFromYoutube, addToPlaylist } from "../actions";
 import { api, errText } from "../api";
 import { Icon } from "../icons";
-import { effectiveMeta, formatDuration } from "../meta";
+import { effectiveMeta, formatDuration, trackDuration } from "../meta";
 import { videoIdFromUrl } from "../sources";
 import { set, toast, useStore } from "../store";
 import type { MatchCandidate, Track } from "../types";
 import { Cover } from "./common";
+import { matcher } from "../fuzzy";
 
 type Item =
   | { kind: "link"; url: string }
@@ -36,15 +37,17 @@ export function Spotlight({ playlistId }: { playlistId?: string }) {
   // Songs already in the library come first.
   const local = useMemo(() => {
     if (!text || isLink) return [];
-    const words = text.toLowerCase().replace(/[-–]/g, " ").split(/\s+/).filter(Boolean);
+    const match = matcher(text);
+    if (!match) return [];
     return Object.values(tracks)
-      .filter((t) => {
+      .map((t) => {
         const m = effectiveMeta(t);
-        const hay = `${m.artists.join(" ")} ${m.title} ${m.album}`.toLowerCase();
-        return words.every((w) => hay.includes(w));
+        return { t, score: match(`${m.artists.join(" ")} ${m.title} ${m.album}`) };
       })
-      .sort((a, b) => Number(b.status === "downloaded") - Number(a.status === "downloaded"))
-      .slice(0, 6);
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score || Number(b.t.status === "downloaded") - Number(a.t.status === "downloaded"))
+      .slice(0, 6)
+      .map((x) => x.t);
   }, [text, isLink, tracks]);
 
   // Then YouTube, after a short pause in typing.
@@ -160,7 +163,7 @@ export function Spotlight({ playlistId }: { playlistId?: string }) {
                       {t.status !== "downloaded" ? " · not downloaded" : ""}
                     </small>
                   </div>
-                  <span className="spot-dur">{formatDuration(t.source.durationMs)}</span>
+                  <span className="spot-dur">{formatDuration(trackDuration(t))}</span>
                 </SpotRow>
               );
             })}

@@ -125,6 +125,27 @@ pub fn save_cover(app: AppHandle, path: String) -> Result<String, String> {
     Ok(target.to_string_lossy().into_owned())
 }
 
+// ------------------------------------------------------------------ photo albums
+
+/// Image files (PNG, JPG, WEBP, GIF, BMP) in a folder the user picked as a playlist's photo
+/// album, sorted by name. Nothing is copied: the app shows them straight from the folder.
+#[tauri::command]
+pub fn list_images(dir: String) -> Result<Vec<String>, String> {
+    let rd = std::fs::read_dir(&dir).map_err(|e| format!("Couldn't open the folder: {e}"))?;
+    let mut out: Vec<String> = rd
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.is_file())
+        .filter(|p| {
+            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+            matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "avif")
+        })
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    out.sort_by_key(|p| p.to_lowercase());
+    Ok(out)
+}
+
 // ------------------------------------------------------------------ streaming
 
 fn valid_video_id(id: &str) -> bool {

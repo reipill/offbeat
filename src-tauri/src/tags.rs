@@ -19,6 +19,19 @@ pub struct TagData {
     cover_url: Option<String>,
     /// Plain or LRC lyrics to embed; None leaves existing lyrics alone.
     lyrics: Option<String>,
+    /// Tempo; None leaves an existing BPM tag alone.
+    #[serde(default)]
+    bpm: Option<u32>,
+}
+
+/// Sets the BPM tag (TBPM in MP3s, tmpo in M4As, BPM in Ogg/Opus/FLAC).
+fn set_bpm(tag: &mut Tag, bpm: u32) {
+    let v = bpm.to_string();
+    tag.remove_key(&ItemKey::IntegerBpm);
+    tag.remove_key(&ItemKey::Bpm);
+    if !tag.insert_text(ItemKey::IntegerBpm, v.clone()) {
+        tag.insert_text(ItemKey::Bpm, v);
+    }
 }
 
 fn sniff_mime(bytes: &[u8]) -> Option<MimeType> {
@@ -65,6 +78,9 @@ fn write_sync(path: &str, t: &TagData, cover: Option<(Vec<u8>, MimeType)>) -> Re
     if let Some(l) = t.lyrics.as_deref() {
         set(tag, ItemKey::Lyrics, Some(l));
     }
+    if let Some(b) = t.bpm.filter(|b| *b > 0) {
+        set_bpm(tag, b);
+    }
     if let Some((data, mime)) = cover {
         tag.remove_picture_type(PictureType::CoverFront);
         tag.push_picture(Picture::new_unchecked(PictureType::CoverFront, Some(mime), None, data));
@@ -85,4 +101,24 @@ pub async fn write_tags(path: String, tags: TagData) -> Result<(), String> {
     tokio::task::spawn_blocking(move || write_sync(&path, &tags, cover))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Writes only the BPM tag (used after the tempo is measured), leaving everything else as is.
+#[tauri::command]
+pub async fn write_bpm(path: String, bpm: u32) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let mut file = Probe::open(&path)
+            .map_err(|e| e.to_string())?
+            .read()
+            .map_err(|e| format!("Couldn't read audio file: {e}"))?;
+        if file.primary_tag().is_none() {
+            let tag_type = file.primary_tag_type();
+            file.insert_tag(Tag::new(tag_type));
+        }
+        let tag = file.primary_tag_mut().ok_or("No tag")?;
+        set_bpm(tag, bpm);
+        file.save_to_path(&path, WriteOptions::default()).map_err(|e| format!("Couldn't write tags: {e}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

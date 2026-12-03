@@ -16,9 +16,25 @@ let ctx: AudioContext | null = null;
 let buffers: Buffers | null = null;
 let loading: { key: string; p: Promise<Buffers | null> } | null = null;
 
+let analyser: AnalyserNode | null = null;
 function audioCtx() {
   ctx ??= new AudioContext({ sampleRate: SR });
   return ctx;
+}
+
+/** Scratch sound goes through this (to the speakers), so the visualizers move while scratching. */
+function scratchOut(c: AudioContext): AudioNode {
+  if (!analyser) {
+    analyser = c.createAnalyser();
+    analyser.fftSize = 1024;
+    analyser.smoothingTimeConstant = 0.72;
+    analyser.connect(c.destination);
+  }
+  return analyser;
+}
+
+export function getScratchAnalyser(): AnalyserNode | null {
+  return analyser;
 }
 
 /** Decodes the song for scratching (mono, 44.1 kHz, forward and reversed). Kept for one song at a time. */
@@ -34,13 +50,25 @@ export function prepareScratch(t: Track): Promise<Buffers | null> {
     const n = dec.length;
     const fwd = new AudioBuffer({ length: n, numberOfChannels: 1, sampleRate: dec.sampleRate });
     const rev = new AudioBuffer({ length: n, numberOfChannels: 1, sampleRate: dec.sampleRate });
+    // Done in slices with breaks in between, so the record keeps spinning smoothly.
+    const CHUNK = 262144;
+    const breathe = () => new Promise((res) => setTimeout(res, 0));
     const f = fwd.getChannelData(0);
     for (let c = 0; c < dec.numberOfChannels; c++) {
       const d = dec.getChannelData(c);
-      for (let i = 0; i < n; i++) f[i] += d[i] / dec.numberOfChannels;
+      const k = 1 / dec.numberOfChannels;
+      for (let s = 0; s < n; s += CHUNK) {
+        const e = Math.min(n, s + CHUNK);
+        for (let i = s; i < e; i++) f[i] += d[i] * k;
+        await breathe();
+      }
     }
     const r = rev.getChannelData(0);
-    for (let i = 0; i < n; i++) r[i] = f[n - 1 - i];
+    for (let s = 0; s < n; s += CHUNK) {
+      const e = Math.min(n, s + CHUNK);
+      for (let i = s; i < e; i++) r[i] = f[n - 1 - i];
+      await breathe();
+    }
     buffers = { key, fwd, rev };
     return buffers;
   })().catch(() => null);
@@ -66,7 +94,7 @@ export class Scratcher {
     if (c.state === "suspended") c.resume().catch(() => {});
     this.gain = c.createGain();
     this.gain.gain.value = 0;
-    this.gain.connect(c.destination);
+    this.gain.connect(scratchOut(c));
     this.volume = volume;
     this.lastT = c.currentTime;
   }

@@ -4,6 +4,7 @@ import { effectiveMeta, fileStem } from "./meta";
 import { get, patchTrack } from "./store";
 import { saveLyricsFile } from "./lyrics";
 import type { Library, TrackMatch } from "./types";
+import { queueTempo } from "./analysis";
 
 const MAX_ATTEMPTS = 3;
 
@@ -38,8 +39,10 @@ export function enqueue(ids: string[], force = false) {
 }
 
 export function pump() {
-  const { settings } = get();
+  const { settings, dlTools } = get();
   if (!settings.musicDir) return;
+  // Without yt-dlp nothing can download: songs wait in the queue until it's installed.
+  if (dlTools && !dlTools.ytDlp) return;
   while (active < Math.max(1, settings.concurrency) && queue.length) {
     const id = queue.shift()!;
     active++;
@@ -68,6 +71,12 @@ export function dequeue(ids: string[]) {
   }
 }
 
+/** A new download is a new file: its tempo is measured again unless the user typed one. */
+function keepManualBpm(id: string) {
+  const t = get().library.tracks[id];
+  return t?.bpmManual ? { bpm: t.bpm, beatOffset: t.beatOffset } : {};
+}
+
 export async function writeTagsFor(id: string) {
   const t = get().library.tracks[id];
   if (!t?.filePath) return;
@@ -80,6 +89,7 @@ export async function writeTagsFor(id: string) {
     trackNumber: m.trackNumber,
     year: m.year || null,
     coverUrl: m.coverUrl || null,
+    bpm: t.bpm ? Math.round(t.bpm) : null,
   });
 }
 
@@ -159,7 +169,8 @@ async function run(id: string) {
     });
     try {
       await writeTagsFor(id);
-      patchTrack(id, { status: "downloaded", error: undefined });
+      patchTrack(id, { status: "downloaded", error: undefined, bpm: undefined, beatOffset: undefined, bpmNone: undefined, loudness: undefined, fileDurationMs: undefined, ...keepManualBpm(id) });
+      queueTempo([id]);
       if (get().settings.saveLyrics) {
         const done = get().library.tracks[id];
         if (done) saveLyricsFile(done, true);
@@ -167,6 +178,7 @@ async function run(id: string) {
     } catch (e) {
       // The audio is fine; only the tags failed. Keep it playable.
       patchTrack(id, { status: "downloaded", error: `Couldn't write tags: ${errText(e)}` });
+      queueTempo([id]);
     }
   } catch (e) {
     patchTrack(id, { status: "error", error: errText(e) });
