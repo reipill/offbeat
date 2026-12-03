@@ -4,9 +4,9 @@
 
 # Offbeat
 
-**A desktop music player that mirrors your Spotify playlists to real audio files you own.**
+**Your music. Your library. Your rules.**
 
-Sync playlists by link or from your account, download them in the quality you choose, and play them in a Spotify‑style app with a spinning record you can scratch, daily mixes, a weekly discovery list and a yearly recap.
+Offbeat is a personal music library and desktop player built around local listening, customization, and ownership.
 
 ![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
 ![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
@@ -34,56 +34,44 @@ Sync playlists by link or from your account, download them in the quality you ch
 
 ## Features
 
-### Your library, synced
-- **Add playlists by link**: any public Spotify playlist or album, no login needed.
-- **Or from your Spotify account**: pick from your own playlists and add as many as you like in one go.
-- **One‑way sync** with a re‑sync button. New songs come in, removed songs go out, and anything you **ignore** (lock icon) or **added by hand** is never touched.
-- **Leftover files are your call**: when songs stop being in any playlist, Offbeat asks whether to delete the files or keep them.
-- **Liked Songs**, **local playlists**, and **folders inside folders**, all drag‑and‑drop in the sidebar. Liked Songs and All Songs always stay on top.
-- **Import your own files** (single files or whole folders); their tags and cover art are read automatically.
-
-### Downloads
-- **No manual setup**: the tools Offbeat downloads with (yt‑dlp, FFmpeg, Deno) are fetched automatically on first launch, and yt‑dlp keeps itself up to date.
-- Matches each song to the best YouTube upload (duration, title, official "Topic" channels; skips live, cover and remix versions), then downloads it with **yt‑dlp**.
-- **Per‑playlist download toggle**, like Spotify. Quality from *best available* down to 96 kbps.
-- **Editable metadata** written into the files; your edits survive syncs.
-- *Find a different match* to pick another upload or paste a link.
+### Your personal library
+- **Local music collection**: Import individual audio files or entire folders.
+- **Automatic metadata**: Read existing tags and embedded cover artwork.
+- **Playlist organization** Create, rename, customize, and organize your playlists.
+- **Nested folders**: Arrange playlists and folders through drag-and-drop.
+- **Liked Songs**: Keep your favorite tracks in one place.
+- **Playlist portability**: Export and import playlists and music between Offbeat installations.
 
 ### Playback
-- **Record player view**: the song's cover spins as a vinyl record, half off the edge of the screen, with a tonearm that trembles and bounces on the grooves. Behind it, a glowing **wave scrolls across a music staff at the song's real BPM**, with dynamics and *rit.* / *accel.* markings taken from the music.
-- **Scratch the record**: drag it, or scroll on it to nudge its speed. The sound follows the record, forwards *and* backwards.
-- **Synced lyrics**, full‑screen or in the Now Playing panel; click a line to jump to it.
-- **Now Playing panel** with lyrics, artist info, credits and the queue.
-- **Search bar** (`Ctrl+K`) to play any downloaded song on its own.
-- **Discord Rich Presence**: "Listening to" with the song, artist, album art and a progress bar (see [Discord setup](#discord-rich-presence-optional)).
+- **Record player view**: An interactive vinyl-inspired player with a spinning record, animated tonearm, and audio visualization.
+- **Scratch the record**: Manipulate playback speed or direction by dragging or scrolling over the record.
+- **Synced lyrics**: View lyrics in full-screen or in the Now Playing panel, synced via customizable online sources.
+- **Now Playing**: Access lyrics, artist information, credits, and your playback queue in a single bar.
+- **Quick search** Use (`Ctrl+K`) to find and play tracks in your collection.
+- **Discord Rich Presence**: Share what you're listening to with your friends, utilizing user-connected Discord apps.
 
-### Made for you
-- **Daily Mixes**: six mixes of your own songs, grouped by genre, mood or decade, reshuffled at the start of each day.
-- **Discover Weekly**: up to 45 new songs every Monday from YouTube Music radios seeded by what you play most. They stream as small temporary previews; import the ones you like.
-- **Recently played**, **albums featuring songs you enjoy**, and **jump back in**.
-- **Album pages** for your music, with songs you don't have shown greyed out and downloadable in one click.
-- **Yearly Recap**: on December 31st Offbeat makes your year in music as tap‑through stories (minutes listened, top songs, artists, albums, genres, biggest month, listening personality), saved to re‑watch any time.
+### Discover your music
+- **Daily Mixes**: Explore six automatically generated mixes from your own collection.
+- **Discover Weekly**: Discover new music based on your listening habits, refresh on demand.
+- **Recently played**: Return to music you've enjoyed recently
+- **Album pages**: Explore albums and their tracklists.
+- **Yearly Recap**: Revisit your listening year through stories covering your most played songs, artists, albums, genres, and other statistics.
 
 ### Make it yours
-- **Custom colors**: pick primary, secondary and accent colors with a color wheel, or use a preset. The default is *Domo*.
-- **Playlist covers and colors**: change any playlist's name, description and cover; its header color matches the cover automatically, or you can pick one.
-- **Updates itself**: when a new release is out, Offbeat offers to install it and restarts.
-- **Custom title bar** in the app's colors, smooth animations throughout, and instant tooltips.
+- **Custom colors**: Choose your own primary, secondary, and accent colors, or use a preset.
+- **Personalized Playlists**: Customize playlist names, descriptions, artwork, and colors.
+- **Custom title bar**: Match the application window to your chosen theme.
+- **Automatic Updates**: Keep Offbeat up to date with its built-in updater.
 
-### Share
-- **Export a playlist as a .zip** (cover, songs in order, name and description) to your Downloads folder, keeping the original files or converting them to MP3, M4A or Opus. Conversions never go above a song's own bitrate.
-- **Import a playlist .zip** on any other computer running Offbeat.
+### Integrations
+- **Playlist imports**: Bring existing playlist organization into your local library through supported import methods.
+- **External metadata**: Enrich your collection with additional album, artist, and track information.
 
-### Privacy-friendly storage
-- Everything Offbeat saves on its own (lyrics, tempo data, previews, lookups, listening history) is listed in **Settings → Saved data and cache**, with sizes and a button to clear each one. Song data you haven't played in a while is cleaned up automatically.
-
-<details>
-<summary><b>A hidden trick: make your own nightcore / daycore</b></summary>
-<br />
-
-Pause a song, open the record player, then flick or scroll the record. While paused, it keeps spinning at whatever speed you gave it (faster and higher, slower and deeper, or backwards), even after you close the record view. Press play, rest your hand on the record for a second, or start another song to go back to normal.
-
-</details>
+### Privacy and storage
+- **Local-first**: Your music files remain on your computer, nowhere else.
+- **Transparent storage**: View cached data of every category, listening history, and application storage all through settings.
+- **Manageable cache**: Inspect storage usage and clear individual categories of cached data.
+- **Data-usage policy**: User data stays on your PC no matter what. Nothing is sold or uploaded.
 
 ## Screenshots
 
@@ -101,9 +89,9 @@ Pause a song, open the record player, then flick or scroll the record. While pau
 
 ### What you need
 
-**To use the app:** nothing extra. On first launch Offbeat downloads the free tools it needs (yt‑dlp, FFmpeg and Deno, about 90 MB in total) into its own data folder, with no admin rights needed, and keeps yt‑dlp up to date by itself. If you already have any of them installed, those are used instead. On Linux, also install GStreamer's codecs (see [Linux](#building-the-app)) so M4A and Opus play.
+**To use the app**: Nothing extra. On first launch Offbeat downloads the free tools it utilizes (yt‑dlp, FFmpeg and Deno, about 90 MB in total) into its own data folder, with no admin rights needed, and keeps yt‑dlp up to date by itself. If you already have any of them installed, those are used instead. On Linux, also install GStreamer's codecs (see [Linux](#building-the-app)) so M4A and Opus play.
 
-**To build it:** [Node.js](https://nodejs.org) 20+, [Rust](https://rustup.rs) (stable), and your OS's build tools: on Windows, "Desktop development with C++" from the Visual Studio Build Tools (WebView2 ships with Windows 11); on macOS, `xcode-select --install`; on Linux, see [Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/).
+**Building**: [Node.js](https://nodejs.org) 20+, [Rust](https://rustup.rs) (stable), and your OS's build tools: on Windows, "Desktop development with C++" from the Visual Studio Build Tools (WebView2 ships with Windows 11); on macOS, `xcode-select --install`; on Linux, see [Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ### Run in development
 
@@ -191,7 +179,7 @@ For local `npm run tauri build`s, set the same two values as environment variabl
 
 ## Connecting your Spotify account (optional)
 
-Adding playlists **by link** needs no account. To pick from your own playlists (including private ones):
+Syncing with Spotify allows the users to view their already-made playlists in-app.
 
 1. Go to the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) and create an app.
 2. Add this **Redirect URI**: `http://127.0.0.1:43821/callback`
@@ -218,7 +206,7 @@ To move to another computer, copy both folders and set the music folder in Setti
 src/                       React + TypeScript frontend
   actions.ts               app actions: playlists, sync, likes, imports, zips
   sync.ts                  sync planning (ignored and hand-added songs are protected)
-  sources.ts               Spotify link reader and Web API calls
+  sources.ts               Web API calls
   downloads.ts             download queue: match → yt-dlp → tags
   player.ts                playback (local files and Discover previews)
   spin.ts / scratch.ts     record spin, hand control and scratch audio
@@ -231,7 +219,7 @@ src/                       React + TypeScript frontend
   theme.ts                 colorways
   components/              UI (Home, playlists, record player, recap stories, first-launch setup…)
 src-tauri/src/             Rust backend
-  spotify.rs               link scraping, PKCE login, API requests
+  spotify.rs               PKCE login, API requests
   downloader.rs            YouTube search, match scoring, downloads
   extra.rs                 cover colors, previews, YouTube Music radios
   share.rs                 playlist .zip export and import
@@ -243,10 +231,10 @@ src-tauri/src/             Rust backend
 
 ## Known limits
 
-- The link reader uses Spotify's public embed page, which can change without notice; very long playlists may come back cut off (the app warns when that seems likely). For playlists you own, the account connection is the reliable path.
-- Spotify's API only returns songs for playlists you own or collaborate on; others are added by link.
+- The link reading function for importing playlists may break if the source website updates their embed.
+- Spotify's API only returns songs for playlists you own or collaborate on.
 - Genres for Daily Mixes and recaps come from Apple's public iTunes Search API, and full album tracklists from the same source.
-- Downloading from YouTube may be against YouTube's terms of service. Offbeat is meant as a **personal tool** for music you have the right to listen to.
+- Downloading from YouTube may be against YouTube's terms of service. Offbeat is meant as a **personal tool** for music you have the right to listen to. The use of YT-DLP is intended for the convenience of downloading user-owned music more efficiently.
 
 ---
 
