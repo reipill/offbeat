@@ -4,6 +4,7 @@ import { api } from "./api";
 import { uid } from "./meta";
 import { get, set } from "./store";
 import type { Recap, RecapEntry } from "./types";
+import { combinedYear } from "./devsync";
 
 /**
  * The design new recaps are made with. Recaps remember their design, so changing this only
@@ -40,7 +41,8 @@ function saveRecaps() {
 
 export async function buildRecap(year: number, dev = false): Promise<Recap> {
   await loadGenres();
-  const y = get().stats.years[String(year)];
+  // Listening from all your devices adds up.
+  const y = combinedYear(String(year));
   const tracks = y ? Object.entries(y.tracks) : [];
   const meta = y?.meta ?? {};
   const totalMs = tracks.reduce((a, [, ms]) => a + ms, 0);
@@ -122,7 +124,7 @@ export async function checkRecapSeason() {
   const year = recapSeason();
   if (year == null) return;
   if (!officialRecap(year)) {
-    const y = get().stats.years[String(year)];
+    const y = combinedYear(String(year));
     if (!y || !Object.keys(y.tracks).length) return;
     const r = await buildRecap(year);
     set((s) => ({ recaps: [...s.recaps, r] }));

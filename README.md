@@ -58,6 +58,8 @@ Offbeat is a personal music library and desktop player built around local listen
 
 ### Make it yours
 - **Custom colors**: Choose your own primary, secondary, and accent colors, or use a preset.
+- **Colors from the song cover** (optional): The app takes its colors from what's playing, and goes back to yours when nothing is.
+- **Leather binding**: A leather texture on the background, on by default (turn it off for the plain look).
 - **Personalized Playlists**: Customize playlist names, descriptions, artwork, and colors.
 - **Custom title bar**: Match the application window to your chosen theme.
 - **Automatic Updates**: Keep Offbeat up to date with its built-in updater.
@@ -65,6 +67,12 @@ Offbeat is a personal music library and desktop player built around local listen
 ### Integrations
 - **Playlist imports**: Bring existing playlist organization into your local library through supported import methods.
 - **External metadata**: Enrich your collection with additional album, artist, and track information.
+
+### Your devices
+- **Device sync**: Pair your computers (Windows and Mac) with a 6-digit code. Playlists, folders, banners, Spotify links and song info sync; songs show as not downloaded until you click download.
+- **Combined Recap**: Listening on every device adds up, without double counting.
+- **Send songs**: Right-click a playlist to send its downloaded songs to another device on the same network, with a progress bar. Songs the other device already has are skipped.
+- **Light on data**: No background polling, only changes are sent, "local network only" mode, automatic pause on metered connections, and an optional monthly limit. See Settings > Devices for this month's usage.
 
 ### Privacy and storage
 - **Local-first**: Your music files remain on your computer. Offbeat uses them for local playback, library organization, and metadata management.
@@ -196,8 +204,15 @@ Syncing with certain external apps allows you to view your already-made playlist
 |---|---|
 | Library, playlists, settings, listening stats, recaps, caches, custom covers | `%AppData%\com.offbeat.player` (Windows) · `~/Library/Application Support/com.offbeat.player` (macOS) · `~/.local/share/com.offbeat.player` (Linux) |
 | Music files | The folder you choose on first launch (changeable in Settings) |
+| Device sync (this device's key, synced data, playlist pictures) | `devsync` inside the app-data folder. Leaving the group in Settings > Devices forgets the synced data. |
 
 To move to another computer, copy both folders and set the music folder in Settings. Paths inside `library.json` are absolute, so songs show as missing until the path matches or you re‑download them. To move just one playlist, use **Export as .zip**.
+
+## Device sync: how it connects
+
+Devices connect directly to each other with [iroh](https://iroh.computer) (encrypted QUIC, authenticated by each device's key). When a direct connection isn't possible, traffic goes through n0's public relays, still end-to-end encrypted. Only paired devices are accepted; anything else is turned away right after the encrypted handshake. Offbeat never opens router ports (no UPnP). With **Local network only** on, there are no relays and no internet lookups at all.
+
+Pairing uses SPAKE2: the code is never sent over the network, and a wrong code gives an attacker nothing to try offline. The device that's already set up allows 3 wrong codes per pairing window.
 
 ## Known limits
 

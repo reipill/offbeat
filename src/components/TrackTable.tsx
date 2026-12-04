@@ -109,6 +109,9 @@ export function buildMenu(ids: string[], playlist: Playlist | undefined, context
     icon: "heart",
     onClick: () => toggleLike(ids),
   });
+  if (!single && ids.length > 1) {
+    items.push({ label: `Edit details of ${ids.length} songs`, icon: "pencil", onClick: () => set({ dialog: { kind: "multiEdit", trackIds: ids } }) });
+  }
   if (single) {
     items.push({ label: "Edit details", icon: "pencil", onClick: () => set({ dialog: { kind: "edit", trackId: single.id } }) });
     if (single.source.origin !== "local") {
@@ -253,6 +256,35 @@ export function TrackTable({ rows, playlist, contextId }: { rows: Row[]; playlis
     }
   };
 
+  // Ctrl/Cmd+A selects every song in the list, Escape clears the selection.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement)?.isContentEditable) return;
+      const st = get();
+      if (st.dialog || st.prompt || st.menu || st.recordOpen || st.recapOpen) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        setSelected(new Set(allIds));
+        setAnchor(0);
+      } else if (e.key === "Escape" && selected.size) {
+        setSelected(new Set());
+        setAnchor(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [allIds, selected.size]);
+
+  // Songs that left the list drop out of the selection.
+  useEffect(() => {
+    if (!selected.size) return;
+    const present = new Set(allIds);
+    if ([...selected].some((id) => !present.has(id))) setSelected(new Set([...selected].filter((id) => present.has(id))));
+  }, [allIds]);
+
+  const selectedIds = allIds.filter((id) => selected.has(id));
+
   const play = (id: string) => {
     const t = get().library.tracks[id];
     if (t?.status !== "downloaded") {
@@ -269,6 +301,7 @@ export function TrackTable({ rows, playlist, contextId }: { rows: Row[]; playlis
 
   return (
     <div className="track-table" role="grid" ref={tableRef}>
+      {selectedIds.length > 1 && <SelectionBar ids={selectedIds} playlist={playlist} contextId={contextId} allIds={allIds} onClear={() => setSelected(new Set())} />}
       <div className="track-row track-head">
         <span className="col-num">#</span>
         <span className="col-title">Title</span>
@@ -389,6 +422,55 @@ export function TrackTable({ rows, playlist, contextId }: { rows: Row[]; playlis
         );
       })}
       </div>
+    </div>
+  );
+}
+
+/** Shown while several songs are selected: the common actions, plus everything else under "More". */
+function SelectionBar({ ids, playlist, contextId, allIds, onClear }: { ids: string[]; playlist?: Playlist; contextId: string; allIds: string[]; onClear: () => void }) {
+  const library = useStore((s) => s.library);
+  const allLiked = ids.every((id) => isLiked(library, id));
+  const removable = playlist ? ids.filter((id) => canRemoveEntry(playlist, id)) : [];
+  const notDownloaded = ids.filter((id) => library.tracks[id] && library.tracks[id].status !== "downloaded" && library.tracks[id].source.origin !== "local");
+  const others = library.playlists.filter((p) => p.id !== playlist?.id && p.source.kind !== "liked");
+  return (
+    <div className="selection-bar" onClick={(e) => e.stopPropagation()}>
+      <strong>{ids.length} selected</strong>
+      <button className="btn outline small" onClick={() => toggleLike(ids)}>
+        <Icon name={allLiked ? "heart" : "heartOutline"} size={14} /> {allLiked ? "Unlike" : "Like"}
+      </button>
+      <button
+        className="btn outline small"
+        onClick={(e) =>
+          openMenu(e, [
+            { label: "New playlist", icon: "plus", onClick: () => createLocalPlaylist(undefined, ids) },
+            ...(others.length ? [{ separator: true, label: "" }] : []),
+            ...others.map((p) => ({ label: p.name, onClick: () => addToPlaylist(p.id, ids) })),
+          ])
+        }
+      >
+        <Icon name="plus" size={14} /> Add to playlist
+      </button>
+      <button className="btn outline small" onClick={() => set({ dialog: { kind: "multiEdit", trackIds: ids } })}>
+        <Icon name="pencil" size={14} /> Edit
+      </button>
+      {notDownloaded.length > 0 && (
+        <button className="btn outline small" onClick={() => downloadMissing(notDownloaded)}>
+          <Icon name="download" size={14} /> Download {notDownloaded.length}
+        </button>
+      )}
+      {playlist && removable.length > 0 && (
+        <button className="btn outline small" onClick={() => removeFromPlaylist(playlist.id, removable)}>
+          <Icon name="minus" size={14} /> Remove from playlist
+        </button>
+      )}
+      <button className="btn plain small" onClick={(e) => openMenu(e, buildMenu(ids, playlist, contextId, allIds))}>
+        <Icon name="more" size={14} /> More
+      </button>
+      <span className="selection-spacer" />
+      <button className="link-btn" onClick={onClear} title="Clear selection (Esc)">
+        Clear
+      </button>
     </div>
   );
 }

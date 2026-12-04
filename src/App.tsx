@@ -12,6 +12,7 @@ import { UpdateBanner } from "./components/UpdateBanner";
 import { Tutorial } from "./components/Tutorial";
 import { PhotoAlbumView } from "./components/PhotoAlbum";
 import { Dialogs } from "./components/Dialogs";
+import { PairRequestDialog, TransferPanel } from "./components/Devices";
 import { HomeView } from "./components/HomeView";
 import { PlayerBar } from "./components/PlayerBar";
 import { AllSongsView, PlaylistView } from "./components/PlaylistView";
@@ -131,6 +132,8 @@ export default function App() {
       <PlayerBar />
       <Dialogs />
       <PromptDialog />
+      <PairRequestDialog />
+      <TransferPanel />
       <RecordView />
       <PhotoAlbumView />
       <RecapStories />

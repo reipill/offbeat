@@ -4,7 +4,7 @@ import { Icon } from "../icons";
 import { getLyrics, saveLyricsFile } from "../lyrics";
 import { effectiveMeta, hueOf } from "../meta";
 import { seek } from "../player";
-import { navigate, useStore, useTrack } from "../store";
+import { navigate, patchTrack, useStore, useTrack } from "../store";
 import type { Lyrics, Track } from "../types";
 
 export function useLyrics(track: Track | undefined) {
@@ -24,7 +24,12 @@ export function useLyrics(track: Track | undefined) {
   return { ...current, reload: () => load(true) };
 }
 
-export function activeLine(lyrics: Lyrics | null | undefined, position: number): number {
+/**
+ * The line being sung. `offset` is the song's lyrics offset in seconds: positive shows each
+ * line later, negative earlier.
+ */
+export function activeLine(lyrics: Lyrics | null | undefined, position: number, offset = 0): number {
+  position -= offset;
   const lines = lyrics?.synced;
   if (!lines) return -1;
   let idx = -1;
@@ -40,7 +45,8 @@ export function LyricsView() {
   const track = useTrack(trackId);
   const position = useStore((s) => s.player.position);
   const { lyrics, loading, error, reload } = useLyrics(track);
-  const current = activeLine(lyrics, position);
+  const offset = track?.lyricsOffset ?? 0;
+  const current = activeLine(lyrics, position, offset);
   const lineRefs = useRef<(HTMLDivElement | null)[]>([]);
   const [userScrolled, setUserScrolled] = useState(false);
   const hue = useMemo(() => (track ? hueOf(track.id) : 200), [track]);
@@ -117,7 +123,7 @@ export function LyricsView() {
               }}
               className={`lyric-line ${i === current ? "current" : i < current ? "past" : ""}`}
               onClick={() => {
-                seek(l.time);
+                seek(Math.max(0, l.time + offset));
                 setUserScrolled(false);
               }}
             >
@@ -136,6 +142,44 @@ export function LyricsView() {
         </div>
       )}
       {lyrics && <div className="lyrics-credit">Lyrics provided by {lyrics.source}</div>}
+      {lyrics?.synced && (
+        <div className="lyrics-offset-dock">
+          <LyricsOffset trackId={track.id} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+const OFFSET_MAX = 2;
+
+/**
+ * Per-song "Lyrics offset" for timed lyrics: ‹ 0.0s ›. The arrows move it by 0.1 s (up to ±2 s),
+ * the middle button puts it back to 0.0 s.
+ */
+export function LyricsOffset({ trackId, className }: { trackId: string; className?: string }) {
+  const value = useStore((s) => s.library.tracks[trackId]?.lyricsOffset ?? 0);
+  const inLibrary = useStore((s) => !!s.library.tracks[trackId]);
+  if (!inLibrary) return null;
+  const setTo = (v: number) => {
+    const r = Math.round(Math.max(-OFFSET_MAX, Math.min(OFFSET_MAX, v)) * 10) / 10;
+    patchTrack(trackId, { lyricsOffset: r || undefined });
+  };
+  const label = `${value > 0 ? "+" : value < 0 ? "−" : ""}${Math.abs(value).toFixed(1)}s`;
+  return (
+    <div className={`lyrics-offset ${className ?? ""}`} title="Lyrics offset: move the lyrics earlier or later for this song">
+      <span className="lyrics-offset-label">Lyrics offset</span>
+      <div className="lyrics-offset-ctl">
+        <button onClick={() => setTo(value - 0.1)} disabled={value <= -OFFSET_MAX} aria-label="Show lyrics 0.1 seconds earlier" title="Earlier">
+          <Icon name="chevronLeft" size={16} />
+        </button>
+        <button className={`lyrics-offset-value ${value ? "set" : ""}`} onClick={() => setTo(0)} title="Reset to 0.0s">
+          {label}
+        </button>
+        <button onClick={() => setTo(value + 0.1)} disabled={value >= OFFSET_MAX} aria-label="Show lyrics 0.1 seconds later" title="Later">
+          <Icon name="chevronRight" size={16} />
+        </button>
+      </div>
     </div>
   );
 }

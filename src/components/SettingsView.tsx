@@ -21,6 +21,8 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import type { AudioFormat, AudioQuality, Settings } from "../types";
 import { LyricsSettings } from "./LyricsSettings";
 import { ColorWheel, Toggle } from "./common";
+import { DevicesSettings } from "./Devices";
+import { applyTexture } from "../coverTheme";
 import { applyTheme } from "../theme";
 import { defaultSettings } from "../store";
 import { makeDevRecap, showRecapPopupNow } from "../recap";
@@ -36,6 +38,8 @@ const PRESETS: { name: string; theme: Theme }[] = [
 
 function Appearance() {
   const theme = useStore((s) => s.settings.theme);
+  const coverTheme = useStore((s) => s.settings.coverTheme);
+  const leather = useStore((s) => s.settings.leatherTexture);
   const [editing, setEditing] = useState<keyof Theme | null>(null);
   const change = (patch: Partial<Theme>) => {
     const next = { ...theme, ...patch };
@@ -86,6 +90,19 @@ function Appearance() {
           <Icon name="reset" size={14} /> Reset colors
         </button>
       </div>
+      <Row label="Colors from the song cover" hint="While a song is playing, the app takes its colors from the cover. With nothing playing, your colors above come back.">
+        <Toggle checked={coverTheme} onChange={(v) => updateSettings({ coverTheme: v })} label="Colors from the song cover" />
+      </Row>
+      <Row label="Leather binding" hint="A leather texture on the background, like a bound book. Off gives the plain look.">
+        <Toggle
+          checked={leather}
+          onChange={(v) => {
+            applyTexture(v);
+            updateSettings({ leatherTexture: v });
+          }}
+          label="Leather binding"
+        />
+      </Row>
     </section>
   );
 }
@@ -962,6 +979,7 @@ export function SettingsView() {
         </>
       ),
     },
+    { id: "devices", label: "Devices", icon: "sync", body: <DevicesSettings /> },
     { id: "data", label: "Saved data", icon: "folder", body: <SavedData /> },
     {
       id: "about",

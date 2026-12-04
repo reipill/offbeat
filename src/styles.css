@@ -619,7 +619,9 @@ kbd { font-family: inherit; font-size: 11px; padding: 1px 6px; border-radius: 4p
 .home-foot { margin-top: -12px; }
 .home-empty.small { padding: 40px 20px; }
 
-.collage { display: grid; grid-template-columns: 1fr 1fr; aspect-ratio: 1; border-radius: 6px; overflow: hidden; }
+.collage { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); aspect-ratio: 1; border-radius: 6px; overflow: hidden; }
+.collage-cell { position: relative; overflow: hidden; min-width: 0; min-height: 0; }
+.collage-cell .cropped-img { position: absolute; inset: 0; }
 .collage img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
 .mix-art { position: relative; width: 100%; aspect-ratio: 1; border-radius: 6px; overflow: hidden; display: grid; place-items: center; color: rgba(255,255,255,0.8); }
@@ -1106,12 +1108,14 @@ body.dragging-track .library-item:not(.folder-row) { transition: background .15s
 .pa-close { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: rgba(0,0,0,0.3); color: #f5ead8; transition: background .15s, transform .15s; }
 .pa-close:hover { background: rgba(0,0,0,0.5); transform: rotate(90deg); }
 .pa-stage { position: relative; z-index: 2; flex: 1; min-height: 0; perspective: 1600px; overflow: visible; }
-.pa-bounce { position: absolute; inset: 0; transform-style: preserve-3d; will-change: transform; }
-.pa-card { position: absolute; left: 50%; top: 50%; transform-style: preserve-3d;
-  transition: transform .75s cubic-bezier(.3,.75,.25,1), opacity .6s ease; will-change: transform; }
+/* The stack is drawn flat in z-index order (Safari/WebKit otherwise sorts 3D planes by depth and
+   slices a tilted front photo with the one behind it). Each card still gets real perspective. */
+.pa-bounce { position: absolute; inset: 0; transform-style: flat; perspective: 1600px; will-change: transform; }
+.pa-card { position: absolute; left: 50%; top: 50%; perspective: 1400px;
+  transition: transform .75s cubic-bezier(.3,.75,.25,1), opacity .6s ease, visibility 0s; will-change: transform; }
 .pa-card-inner::after { content: ""; position: absolute; inset: 0; background: #000; opacity: var(--shade, 0); transition: opacity .6s ease; pointer-events: none; border-radius: 4px; }
 .pa-card-inner { position: absolute; inset: 0; padding: 14px 14px 44px; background: #f2e8d5; border-radius: 4px; box-shadow: 0 22px 50px rgba(0,0,0,0.55), 0 2px 0 rgba(255,255,255,0.4) inset;
-  transition: transform .9s cubic-bezier(.25,1.7,.45,1); transform-style: preserve-3d; overflow: hidden; }
+  transition: transform .9s cubic-bezier(.25,1.7,.45,1); overflow: hidden; }
 .pa-card[data-slot="0"] .pa-card-inner { cursor: grab; touch-action: none; }
 .pa-card-inner.held { cursor: grabbing; transition: transform .06s linear; }
 .pa-card-inner img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 2px; pointer-events: none; background: #1a1a1a; }
@@ -1122,7 +1126,9 @@ body.dragging-track .library-item:not(.folder-row) { transition: background .15s
 .pa-card[data-slot="0"] { z-index: 4; transform: translate(-50%, -50%) rotate(calc(var(--rot, 0deg) * .35)); }
 .pa-card[data-slot="1"] { z-index: 3; transform: translate(calc(-50% + 22px), calc(-50% - 14px)) translateZ(-40px) rotate(var(--rot, 4deg)); --shade: .25; }
 .pa-card[data-slot="2"] { z-index: 2; transform: translate(calc(-50% + 40px), calc(-50% - 26px)) translateZ(-80px) rotate(var(--rot, 8deg)); --shade: .42; animation: paCardAppear .7s cubic-bezier(.3,.75,.25,1) both; }
-.pa-card[data-slot="-1"] { z-index: 5; transform: translate(-120%, -55%) translateZ(120px) rotateY(-110deg) rotate(-14deg); opacity: 0; pointer-events: none; }
+.pa-card[data-slot="-1"] { z-index: 5; transform: translate(-120%, -55%) translateZ(120px) rotateY(-110deg) rotate(-14deg); opacity: 0; pointer-events: none;
+  /* Hidden for sure once it has flown off (WebKit can skip opacity on 3D layers). */
+  visibility: hidden; transition: transform .75s cubic-bezier(.3,.75,.25,1), opacity .6s ease, visibility 0s linear .7s; }
 .pa-card:not([data-slot="0"]) .pa-glare { opacity: .5; }
 @keyframes paCardAppear { from { opacity: 0; transform: translate(calc(-50% + 70px), calc(-50% - 40px)) translateZ(-140px) rotate(calc(var(--rot, 8deg) * 1.8)); } }
 /* Entering: the stack is dealt onto the table. */
@@ -1148,3 +1154,96 @@ body.dragging-track .library-item:not(.folder-row) { transition: background .15s
 /* Back photos don't need their own sheen layers; the front one carries the effects. */
 .pa-card:not([data-slot="0"]) .pa-glare { display: none; }
 .pa-card-inner img { image-rendering: auto; }
+
+/* ---- per-song lyrics offset (expanded lyrics: bottom right; record player: bottom left) */
+.lyrics-offset { display: inline-flex; flex-direction: column; align-items: center; gap: 6px; color: #fff; user-select: none; }
+.lyrics-offset-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .1em; color: rgba(255,255,255,0.65); }
+.lyrics-offset-ctl { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(0,0,0,0.35); backdrop-filter: blur(10px); box-shadow: 0 6px 20px rgba(0,0,0,0.3), inset 0 0 0 1px rgba(255,255,255,0.08); }
+.lyrics-offset-ctl button { height: 30px; min-width: 30px; border-radius: 999px; display: grid; place-items: center; color: rgba(255,255,255,0.85); transition: background .15s, color .15s, transform .1s; }
+.lyrics-offset-ctl button:hover:not(:disabled) { background: rgba(255,255,255,0.14); color: #fff; }
+.lyrics-offset-ctl button:active:not(:disabled) { transform: scale(.92); }
+.lyrics-offset-ctl button:disabled { opacity: .3; }
+.lyrics-offset-value { min-width: 64px !important; padding: 0 10px; font-weight: 800; font-size: 13px; font-variant-numeric: tabular-nums; }
+.lyrics-offset-value.set { color: var(--highlight, #fff) !important; background: rgba(255,255,255,0.1); }
+.lyrics-offset-dock { position: sticky; bottom: 20px; display: flex; justify-content: flex-end; margin-top: 24px; pointer-events: none; z-index: 2; }
+.lyrics-offset-dock .lyrics-offset { pointer-events: auto; }
+.rv-lyrics-offset { position: absolute; left: 28px; bottom: 26px; z-index: 6; }
+.lyrics-view:has(.lyrics-offset-dock) { display: flex; flex-direction: column; }
+.lyrics-offset-dock { margin-top: auto; padding-top: 24px; }
+
+/* ------------------------------------------------------------ leather binding (Settings > Appearance) */
+
+/* Playlist headers keep their plain color (no texture). */
+/* A wrinkled, pebble-grained leather (assets/leather.jpg, generated; grey around the middle so
+   "overlay" only adds the creases and grain to the theme's own colors). It sits under
+   everything inside (text, covers, buttons stay clean): each textured box is its own layer
+   group, and the texture is at z-index -1 in it. */
+html.leather .window { position: relative; isolation: isolate; }
+html.leather .app { position: relative; isolation: isolate; background-image: radial-gradient(120% 90% at 50% 40%, transparent 60%, rgba(0, 0, 0, 0.3) 100%); }
+html.leather .panel,
+html.leather .modal,
+html.leather .player-bar { position: relative; isolation: isolate; }
+/* The player strip along the bottom: darker, edge to edge. */
+html.leather .player-bar { background: color-mix(in srgb, var(--bg) 55%, #000); margin: 0 -8px; padding: 0 16px; }
+html.leather.light-theme .player-bar { background: color-mix(in srgb, var(--bg) 88%, #000); }
+html.leather .window::before,
+html.leather .app::before,
+html.leather .panel::before,
+html.leather .modal::before,
+html.leather .player-bar::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; border-radius: inherit;
+  opacity: 0.35; mix-blend-mode: overlay;
+  background-image: url("./assets/leather.jpg");
+  background-size: 384px 384px;
+}
+/* Panels: a little sunken, with a stitched seam just inside the edge like the recaps. */
+html.leather .panel { box-shadow: inset 0 0 30px rgba(0, 0, 0, 0.2); outline: 1.5px dashed rgba(var(--ink), 0.08); outline-offset: -6px; }
+html.leather.light-theme .panel { box-shadow: inset 0 0 24px rgba(80, 50, 20, 0.12); }
+/* Home's color wash lets the leather show through instead of covering it. */
+html.leather .home { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 18%, transparent) 0, transparent 360px); }
+
+/* Colors from the song cover: fade between songs. */
+html.cover-theme .app, html.cover-theme .panel, html.cover-theme .window { transition: background-color 0.6s ease; }
+
+/* ------------------------------------------------------------ devices */
+
+.device-list { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; }
+.device-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 8px; background: rgba(var(--ink), 0.05); text-align: left; color: var(--text); width: 100%; }
+.device-row.clickable:hover { background: rgba(var(--ink), 0.1); }
+.device-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.device-text strong { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.device-text small { color: var(--muted); }
+.pill { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(var(--ink), 0.1); color: var(--muted); }
+.usage-numbers { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.text-input.narrow { width: 110px; }
+.seg-tabs { display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: rgba(var(--ink), 0.07); margin-bottom: 16px; }
+.seg-tabs button { flex: 1; padding: 8px 12px; border-radius: 999px; color: var(--muted); font-weight: 700; }
+.seg-tabs button.on { background: var(--text); color: var(--bg); }
+.pair-body { display: flex; flex-direction: column; gap: 10px; line-height: 1.5; }
+.pair-body.center { align-items: center; text-align: center; }
+.pair-wait { display: flex; align-items: center; gap: 10px; color: var(--muted); padding: 10px 0; }
+.pair-internet summary { cursor: pointer; color: var(--muted); font-weight: 700; padding: 4px 0; }
+.code-copy { display: flex; gap: 8px; align-items: center; }
+.code-copy code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12px; padding: 8px 10px; border-radius: 6px; background: rgba(var(--ink), 0.07); user-select: all; }
+.pair-code { font-size: 44px; font-weight: 800; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; padding: 8px 0; }
+.pair-code-input { font-size: 26px; text-align: center; letter-spacing: 0.15em; font-variant-numeric: tabular-nums; margin-top: 8px; }
+
+.transfer-panel { position: fixed; right: 16px; bottom: 96px; width: 320px; display: flex; flex-direction: column; gap: 8px; z-index: 65; }
+.transfer { background: var(--elevated); border-radius: 8px; padding: 12px 14px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); display: flex; flex-direction: column; gap: 8px; animation: slideUp 0.25s ease both; }
+.transfer-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.transfer small { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.transfer-bar { height: 4px; border-radius: 2px; background: rgba(var(--ink), 0.15); overflow: hidden; }
+.transfer-bar i { display: block; height: 100%; background: var(--accent); transition: width 0.25s linear; }
+.transfer.failed .transfer-bar i { background: var(--danger); }
+
+/* ------------------------------------------------------------ multi-select */
+
+.selection-bar {
+  position: sticky; top: 56px; z-index: 4;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 8px 12px; margin: 0 0 8px; border-radius: 8px;
+  background: color-mix(in srgb, var(--elevated) 96%, transparent); backdrop-filter: blur(8px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+.selection-bar strong { margin-right: 4px; }
+.selection-spacer { flex: 1; }

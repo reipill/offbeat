@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Device sync finds your other devices on the same network (macOS asks once). -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Offbeat finds your other devices on this network to sync playlists and send songs.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_offbeat._udp</string>
+  </array>
+</dict>
+</plist>

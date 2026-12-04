@@ -8,7 +8,7 @@ import { playList } from "../player";
 import { get, navigate, openMenu, useStore } from "../store";
 import { hslHex } from "../theme";
 import type { Folder, Playlist } from "../types";
-import { Cover } from "./common";
+import { Cover, CroppedImage } from "./common";
 import { playlistMenuItems } from "./Sidebar";
 
 export function Card({
@@ -93,14 +93,17 @@ export function FolderCard({ f }: { f: Folder }) {
   const allFolders = useStore((s) => s.library.folders);
   const playlists = all.filter((p) => p.folderId === f.id);
   const subCount = (allFolders ?? []).filter((x) => x.parentId === f.id).length;
-  const covers = playlists.map((p) => p.coverUrl).filter(Boolean).slice(0, 4) as string[];
+  // Each playlist's picture framed the way it's framed everywhere else (its crop).
+  const covers = playlists.filter((p) => p.coverUrl).slice(0, 4);
   return (
     <Card
       art={
         covers.length >= 4 ? (
           <div className="collage">
-            {covers.map((c, i) => (
-              <img key={i} src={resolveImage(c)} alt="" draggable={false} />
+            {covers.map((p) => (
+              <div key={p.id} className="collage-cell">
+                <CroppedImage url={p.coverUrl!} crop={p.coverCrop} />
+              </div>
             ))}
           </div>
         ) : (

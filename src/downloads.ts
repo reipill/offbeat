@@ -18,6 +18,8 @@ export function isBusy(id: string) {
 
 /** True when the song is in a playlist whose Download toggle is on. */
 export function wanted(lib: Library, id: string): boolean {
+  // Songs that came from another device only download when you click.
+  if (lib.tracks[id]?.fromDevice) return false;
   return lib.playlists.some((p) => p.download && p.entries.some((e) => e.trackId === id));
 }
 
@@ -33,7 +35,7 @@ export function enqueue(ids: string[], force = false) {
     if (!t || isBusy(id) || t.source.origin === "local") continue;
     if (!force && t.status === "downloaded") continue;
     queue.push(id);
-    patchTrack(id, { status: "queued", error: undefined });
+    patchTrack(id, { status: "queued", error: undefined, fromDevice: undefined });
   }
   pump();
 }

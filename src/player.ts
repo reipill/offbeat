@@ -172,8 +172,15 @@ export function playList(contextId: string, ids: string[], startId?: string) {
   baseQueue = list;
   const start = startId && list.includes(startId) ? startId : get().player.shuffle ? shuffled(list)[0] : list[0];
   const queue = get().player.shuffle ? [start, ...shuffled(list.filter((id) => id !== start))] : list;
+  const wasPlaying = get().player.playing;
   patch({ queue, contextId });
-  load(queue.indexOf(start));
+  change(queue.indexOf(start), wasPlaying);
+}
+
+/** Picking another song while one plays gets the same tape slowdown as skipping (DJ style). */
+function change(index: number, wasPlaying = get().player.playing) {
+  if (wasPlaying && djOn()) djSwitch(index, "skip");
+  else load(index);
 }
 
 /** Play one song on its own (from the search bar). */
@@ -183,7 +190,7 @@ export function playSingle(id: string, contextId = "search") {
 
 /** Play a specific position in the current queue. */
 export function jumpTo(index: number) {
-  if (index >= 0 && index < get().player.queue.length) load(index);
+  if (index >= 0 && index < get().player.queue.length) change(index);
 }
 
 /** Spotify's "Add to queue": plays right after the current song (in the order added). */

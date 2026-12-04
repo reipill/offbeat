@@ -164,8 +164,16 @@ function tapeStart(c: Chain, sec: number, style: TapeStyle) {
 /** Plays a song for a story (or keeps playing if it's already the one). */
 export async function playStorySong(trackId: string | undefined, style: TapeStyle = CASSETTE) {
   const t = trackId ? get().library.tracks[trackId] : undefined;
-  if (!t?.filePath) return;
-  if (current === trackId) return;
+  if (!t?.filePath) {
+    // No song for this slide: the previous slide's song must not carry on under it.
+    silenceStory();
+    return;
+  }
+  if (current === trackId) {
+    // Same song as the last slide: keep it going (and pick it back up if it was stopped).
+    if (chain && chain.el.paused) resumeStoryMusic(style);
+    return;
+  }
   chain ??= build(style);
   const c = chain;
   if (!c) return;
@@ -188,6 +196,17 @@ export async function playStorySong(trackId: string | undefined, style: TapeStyl
   if (Number.isFinite(c.el.duration) && c.el.duration > 60) c.el.currentTime = c.el.duration * 0.32;
   c.el.play().catch(() => {});
   tapeStart(c, 0.6, style);
+}
+
+/** Tape stops and the music goes quiet (a slide with no song of its own). */
+function silenceStory() {
+  if (!chain || !current) return;
+  const c = chain;
+  const my = ++token;
+  current = null;
+  tapeStop(c, 0.35);
+  rampTo(c.noiseGain, vol() * 0.15, 0.35);
+  window.setTimeout(() => my === token && c.el.pause(), 380);
 }
 
 export function pauseStoryMusic() {

@@ -75,8 +75,12 @@ export interface Track {
   bpmNone?: boolean;
   /** Length of the actual audio file (may differ from the song info). */
   fileDurationMs?: number;
+  /** Seconds to shift timed lyrics (positive = later), set per song. */
+  lyricsOffset?: number;
   /** Measured loudness in dB (for Normalize volume). */
   loudness?: number;
+  /** Came from another of your devices: never downloaded automatically, only on click. */
+  fromDevice?: boolean;
 }
 
 export interface PlaylistEntry {
@@ -86,6 +90,8 @@ export interface PlaylistEntry {
   /** Added by hand; sync keeps it even though it isn't on Spotify. */
   manual: boolean;
   addedAt: string;
+  /** Position key shared between devices (sorts as text). */
+  pos?: string;
 }
 
 export interface Playlist {
@@ -117,6 +123,8 @@ export interface Playlist {
   bannerCrop?: Crop;
   /** A folder of pictures shown in the photo album view while this playlist plays. */
   photoAlbum?: string;
+  /** Kept off device sync on this device. */
+  noDeviceSync?: boolean;
 }
 
 /** Framing for an image: the focus point (0-100 %, both axes) and zoom (1 = fill). */
@@ -205,6 +213,10 @@ export interface Settings {
   photoFlipBeats: number;
   /** The first-launch walkthrough was finished or skipped. */
   tutorialDone: boolean;
+  /** Take the app's colors from the playing song's cover (own colors when nothing plays). */
+  coverTheme: boolean;
+  /** Leather binding texture on the background. */
+  leatherTexture: boolean;
 }
 
 export interface Theme {

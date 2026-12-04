@@ -1,5 +1,6 @@
 // App-level actions that tie together sources, sync, downloads and the UI.
 import { api, errText } from "./api";
+import { invoke } from "@tauri-apps/api/core";
 import { cancelQueued, dequeue, enqueue, isBusy, pump, wanted, writeTagsFor } from "./downloads";
 import { effectiveMeta, isSynced, uid } from "./meta";
 import { initPlayer, releaseTrack } from "./player";
@@ -33,6 +34,8 @@ import { applyTheme } from "./theme";
 import { loadFrozenMixes } from "./mixes";
 import { initDiscord } from "./discord";
 import { initUpdater } from "./updater";
+import { initDevsync } from "./devsync";
+import { applyTexture, initCoverTheme } from "./coverTheme";
 
 // ------------------------------------------------------------------ startup
 
@@ -90,6 +93,7 @@ async function doInit() {
   ensureLiked(library);
   library.folders ??= [];
   applyTheme(settings.theme);
+  applyTexture(settings.leatherTexture);
   await Promise.all([loadStats(), loadRecaps(), loadGenres(), loadFrozenMixes()]);
   // FFmpeg is fetched at launch if it's missing. yt-dlp and Deno (for downloading) are a
   // one-click download in Settings.
@@ -99,6 +103,8 @@ async function doInit() {
   set({ paths, settings, library, auth: { ...auth, displayName: undefined }, ready: true, toolsMissing, dlTools, tutorialOpen: !settings.tutorialDone });
   initDiscord();
   initUpdater();
+  initCoverTheme();
+  initDevsync().catch((e) => console.warn("Device sync unavailable", e));
   // Keep the app's own yt-dlp current (checks every few days, quietly).
   window.setTimeout(() => api.autoUpdateYtDlp().catch(() => null), 15_000);
   initPlayer();
@@ -419,6 +425,27 @@ export async function deletePlaylist(id: string) {
   mutateLibrary((lib) => ({ ...lib, playlists: lib.playlists.filter((p) => p.id !== id) }));
   if (get().view.kind === "playlist") navigate({ kind: "home" });
   await handleOrphans(ids, `"${pl.name}" was deleted`);
+}
+
+/** Saves a playlist's cover picture (Spotify's or a custom one) to a file the user picks. */
+export async function saveCoverImage(p: Playlist) {
+  if (!p.coverUrl) return;
+  const { save } = await import("@tauri-apps/plugin-dialog");
+  const safe = p.name.replace(/[<>:"/\\|?*\u0000-\u001f]+/g, "_").trim() || "Cover";
+  const target = await save({ title: "Save cover image", defaultPath: `${safe}.jpg`, filters: [{ name: "Images", extensions: ["jpg", "png", "webp", "gif"] }] });
+  if (!target) return;
+  try {
+    const path = await invoke<string>("save_image_as", { src: p.coverUrl, target });
+    toast(`Saved ${path.split(/[\\/]/).pop()}`);
+  } catch (e) {
+    toast(errText(e), "error");
+  }
+}
+
+/** Device sync opt-out for one playlist (this device only). */
+export function setDeviceSync(id: string, on: boolean) {
+  mutateLibrary((lib) => ({ ...lib, playlists: lib.playlists.map((p) => (p.id === id ? { ...p, noDeviceSync: on ? undefined : true } : p)) }));
+  toast(on ? "This playlist syncs to your devices again." : "This playlist stays on this device only. Copies already on other devices stay there.");
 }
 
 // ------------------------------------------------------------------ sync

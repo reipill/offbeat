@@ -12,7 +12,7 @@ import { prepareScratch } from "../scratch";
 import { drag as spinDrag, grab, isManual, manualTime, nudge, release, setRecordViewOpen, spin } from "../spin";
 import { set, useCurrentTrack, useStore } from "../store";
 import { useCoverColor } from "./common";
-import { activeLine, useLyrics } from "./LyricsView";
+import { activeLine, LyricsOffset, useLyrics } from "./LyricsView";
 import type { Track } from "../types";
 
 /**
@@ -25,7 +25,7 @@ function LyricTicker({ track, left, width, top }: { track: Track | undefined; le
   const row = useRef<HTMLDivElement>(null);
   const [tx, setTx] = useState(0);
   const lines = lyrics?.synced ?? null;
-  const cur = lyrics && lines ? activeLine(lyrics, position) : -1;
+  const cur = lyrics && lines ? activeLine(lyrics, position, track?.lyricsOffset ?? 0) : -1;
   useLayoutEffect(() => {
     // Center the current line in the space between the clef and the record.
     const el = row.current?.children[Math.max(0, cur)] as HTMLElement | undefined;
@@ -33,6 +33,8 @@ function LyricTicker({ track, left, width, top }: { track: Track | undefined; le
   }, [cur, lines, width]);
   if (!lines?.length || width < 160) return null;
   return (
+    <>
+    {track && <LyricsOffset trackId={track.id} className="rv-lyrics-offset" />}
     <div className="rv-lyrics" style={{ left, width, top, ["--line-max" as any]: `${Math.round(width * 0.8)}px` }}>
       <div className="rv-lyrics-row" ref={row} style={{ transform: `translateX(${tx}px)`, gap: Math.max(120, width * 0.45) }}>
         {lines.map((l, i) => (
@@ -42,6 +44,7 @@ function LyricTicker({ track, left, width, top }: { track: Track | undefined; le
         ))}
       </div>
     </div>
+    </>
   );
 }
 

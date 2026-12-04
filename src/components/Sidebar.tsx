@@ -27,6 +27,8 @@ import { isSynced, playlistSubtitle, plural } from "../meta";
 import { get, navigate, openMenu, set, useStore, type MenuItem } from "../store";
 import type { Folder, Playlist, SavedAlbum } from "../types";
 import { Cover, IconButton } from "./common";
+import { sendMenuItem } from "./Devices";
+import { saveCoverImage, setDeviceSync } from "../actions";
 
 /** Every folder as "Parent / Child" labels, leaving out `exclude` and everything inside it. */
 export function folderChoices(exclude?: string): { id: string; label: string }[] {
@@ -69,6 +71,16 @@ export function playlistMenuItems(p: Playlist): MenuItem[] {
   });
   items.push({ label: "Remove downloads", icon: "trash", onClick: () => confirmRemoveDownloads(p.entries.map((e) => e.trackId)) });
   items.push({ label: "Export as .zip", icon: "download", onClick: () => set({ dialog: { kind: "exportPlaylist", playlistId: p.id } }) });
+  const send = sendMenuItem(p);
+  if (send) items.push(send);
+  if (p.coverUrl) items.push({ label: "Save cover image", icon: "image", onClick: () => saveCoverImage(p) });
+  if (get().sync?.inGroup) {
+    items.push({
+      label: p.noDeviceSync ? "Sync to my devices" : "Keep off my other devices",
+      icon: p.noDeviceSync ? "sync" : "unlink",
+      onClick: () => setDeviceSync(p.id, !!p.noDeviceSync),
+    });
+  }
   items.push({ separator: true, label: "" });
   items.push({ label: "Add song", icon: "plus", onClick: () => set({ dialog: { kind: "addSong", playlistId: p.id } }) });
   items.push({ label: "Import music files", icon: "import", onClick: () => importMusic("files", p.id) });

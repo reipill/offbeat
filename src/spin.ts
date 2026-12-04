@@ -58,7 +58,11 @@ function currentTrack() {
 
 function tick(nowMs: number) {
   raf = 0;
-  const dt = Math.min(0.1, (nowMs - last) / 1000);
+  // Real time since the last frame. When the window is in the background (macOS pauses
+  // animation frames then) the playhead must still move by the real time, or it falls behind
+  // the scratch sound and jumps back. Only the speed easing uses the capped step.
+  const realDt = Math.max(0, (nowMs - last) / 1000);
+  const dt = Math.min(0.1, realDt);
   last = nowMs;
   const audio = getAudio();
   const m = manual;
@@ -72,8 +76,8 @@ function tick(nowMs: number) {
         spin.omega += (DEG_PER_SEC - spin.omega) * Math.min(1, dt * 2.5);
         if (Math.abs(spin.omega - DEG_PER_SEC) < 3) spin.omega = DEG_PER_SEC;
       }
-      spin.angle += spin.omega * dt;
-      m.target = Math.max(0, Math.min(dur - 0.05, m.target + (spin.omega / DEG_PER_SEC) * dt));
+      spin.angle += spin.omega * realDt;
+      m.target = Math.max(0, Math.min(dur - 0.05, m.target + (spin.omega / DEG_PER_SEC) * realDt));
     }
     const settled = m.wasPlaying && !m.dragging && nowMs - m.lastInput > 1000 && spin.omega === DEG_PER_SEC;
     const heldStill = !m.wasPlaying && m.dragging && nowMs - m.lastT > 1000; // a hand resting on it resets it

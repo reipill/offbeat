@@ -4,6 +4,7 @@ import { api } from "./api";
 import { effectiveMeta } from "./meta";
 import { get, getTrack, set } from "./store";
 import type { RecentItem, Stats, YearStats } from "./types";
+import { combinedYears, combinedYear, recordPlay } from "./devsync";
 
 const emptyYear = (): YearStats => ({ tracks: {}, months: Array(12).fill(0), days: {}, hours: Array(24).fill(0), meta: {} });
 
@@ -62,6 +63,8 @@ export function flushListen() {
     return { stats: { ...s.stats, years: { ...s.stats.years, [year]: y } } };
   });
   save();
+  // Other devices add this to their recap (when this device is in a sync group).
+  recordPlay(id, ms, now);
 }
 
 /** Turns a player context id into a "recently played" item. */
@@ -91,8 +94,8 @@ export function recordContext(contextId: string | null, trackId: string) {
 /** Total listening per track across all years (for Discover Weekly seeds and "songs you enjoy"). */
 export function lifetimeTrackMs(): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const y of Object.values(get().stats.years)) {
-    for (const [id, ms] of Object.entries(y.tracks)) out[id] = (out[id] ?? 0) + ms;
+  for (const year of combinedYears()) {
+    for (const [id, ms] of Object.entries(combinedYear(year)?.tracks ?? {})) out[id] = (out[id] ?? 0) + ms;
   }
   return out;
 }

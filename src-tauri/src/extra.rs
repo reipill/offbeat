@@ -293,3 +293,45 @@ pub async fn yt_list(app: AppHandle, url: String, limit: Option<u32>, yt_dlp: Op
         })
         .collect())
 }
+
+// ------------------------------------------------------------------ save a cover image
+
+/// Saves a playlist's cover (a web URL like Spotify's, or a picture on this computer) to a
+/// file the user picked. The file gets the image's real extension.
+#[tauri::command]
+pub async fn save_image_as(src: String, target: String) -> Result<String, String> {
+    let bytes = if let Some(path) = src.strip_prefix("local:") {
+        std::fs::read(path).map_err(|e| format!("Couldn't read the picture: {e}"))?
+    } else if src.starts_with("https://") || src.starts_with("http://") {
+        let resp = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .map_err(|e| e.to_string())?
+            .get(&src)
+            .send()
+            .await
+            .map_err(|e| format!("Couldn't download the picture: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Couldn't download the picture (HTTP {})", resp.status().as_u16()));
+        }
+        let b = resp.bytes().await.map_err(|e| e.to_string())?;
+        if b.len() > 30 * 1024 * 1024 {
+            return Err("That picture is too large".into());
+        }
+        b.to_vec()
+    } else {
+        return Err("This playlist has no cover picture".into());
+    };
+    let ext = match image::guess_format(&bytes) {
+        Ok(image::ImageFormat::Png) => "png",
+        Ok(image::ImageFormat::Jpeg) => "jpg",
+        Ok(image::ImageFormat::WebP) => "webp",
+        Ok(image::ImageFormat::Gif) => "gif",
+        Ok(image::ImageFormat::Bmp) => "bmp",
+        _ => return Err("That isn't a picture Offbeat can save".into()),
+    };
+    let mut path = std::path::PathBuf::from(target);
+    path.set_extension(ext);
+    std::fs::write(&path, &bytes).map_err(|e| format!("Couldn't save: {e}"))?;
+    Ok(path.to_string_lossy().into_owned())
+}

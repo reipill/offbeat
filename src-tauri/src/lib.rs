@@ -1,3 +1,4 @@
+mod devsync;
 mod discord;
 mod downloader;
 mod extra;
@@ -23,6 +24,9 @@ pub fn run() {
                 if let Ok(icon) = tauri::image::Image::from_bytes(include_bytes!("../icons/128x128@2x.png")) {
                     let _ = w.set_icon(icon);
                 }
+            }
+            if let Err(e) = devsync::init(app.handle()) {
+                eprintln!("Device sync unavailable: {e}");
             }
             Ok(())
         })
@@ -68,7 +72,35 @@ pub fn run() {
             share::audio_bitrates,
             share::export_playlist_zip,
             share::import_playlist_zip,
+            extra::save_image_as,
+            devsync::devsync_status,
+            devsync::devsync_set_config,
+            devsync::devsync_projection,
+            devsync::devsync_library,
+            devsync::devsync_record_play,
+            devsync::devsync_set_baseline,
+            devsync::devsync_remote_stats,
+            devsync::devsync_open_pairing,
+            devsync::devsync_close_pairing,
+            devsync::devsync_scanning,
+            devsync::devsync_nearby,
+            devsync::devsync_request_pair,
+            devsync::devsync_answer_pair,
+            devsync::devsync_remove_device,
+            devsync::devsync_leave,
+            devsync::devsync_sync_now,
+            devsync::devsync_send_songs,
+            devsync::devsync_cancel_transfer,
+            devsync::devsync_answer_offer,
+            devsync::devsync_nearby_members,
+            devsync::devsync_prune_pictures,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Offbeat");
+        .build(tauri::generate_context!())
+        .expect("error while running Offbeat")
+        .run(|app, event| {
+            // Save sync data (and the last bit of listening) when the app quits.
+            if let tauri::RunEvent::Exit = event {
+                devsync::shutdown(app);
+            }
+        });
 }

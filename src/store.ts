@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api, type AppPaths } from "./api";
-import type { Library, Recap, Settings, Stats, Track, View } from "./types";
+import type { Library, Recap, Settings, Stats, Track, View, YearStats } from "./types";
+import type { SyncStatus, Transfer } from "./devsync";
 
 export interface PromptButton {
   label: string;
@@ -37,7 +38,9 @@ export type Dialog =
   | { kind: "match"; trackId: string }
   | { kind: "editPlaylist"; playlistId: string }
   | { kind: "exportPlaylist"; playlistId: string }
-  | { kind: "recapReady"; year: number };
+  | { kind: "recapReady"; year: number }
+  | { kind: "pairDevice" }
+  | { kind: "multiEdit"; trackIds: string[] };
 
 export interface PlayerState {
   queue: string[];
@@ -85,6 +88,14 @@ export interface AppState {
   /** The first-launch walkthrough is showing. */
   tutorialOpen: boolean;
   /** A newer release is available (progress: null until installing, then 0..1). */
+  /** Device sync status (null until loaded). */
+  sync: SyncStatus | null;
+  /** Other devices' listening per year (for recaps and stats). */
+  remoteStats: Record<string, YearStats>;
+  /** Song transfers between devices in progress. */
+  transfers: Record<string, Transfer>;
+  /** Another device asked to pair with this one. */
+  pairRequest: { request: number; name: string } | null;
   update: {
     version: string;
     notes: string;
@@ -153,6 +164,8 @@ export const defaultSettings: Settings = {
   photoShuffle: false,
   photoFlipBeats: 8,
   tutorialDone: false,
+  coverTheme: false,
+  leatherTexture: true,
 };
 
 export const useStore = create<AppState>(() => ({
@@ -181,6 +194,10 @@ export const useStore = create<AppState>(() => ({
   tutorialOpen: false,
   photoAlbumOpen: null,
   update: null,
+  sync: null,
+  remoteStats: {},
+  transfers: {},
+  pairRequest: null,
 }));
 
 /** A song from the library, or a streamable one (Discover Weekly). */

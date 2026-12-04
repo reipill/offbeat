@@ -13,6 +13,7 @@ import { effectiveMeta, resolveImage } from "../../meta";
 import { getAudio, toggle } from "../../player";
 import { CASSETTE, pauseStoryMusic, playStorySong, resumeStoryMusic, stopStoryMusic } from "../../recapAudio";
 import { lifetimeTrackMs } from "../../stats";
+import { combinedYear } from "../../devsync";
 import { get, set } from "../../store";
 import type { Recap } from "../../types";
 import { Cover } from "../common";
@@ -103,42 +104,58 @@ function librarySongs(test: (artist: string, album: string, title: string) => bo
 
 function playable(id: string | undefined) {
   const t = id ? get().library.tracks[id] : undefined;
-  return t?.filePath ? id : undefined;
+  return t?.filePath && t.status === "downloaded" ? id : undefined;
 }
 
+const uniq = (ids: (string | undefined)[]) => [...new Set(ids.filter((x): x is string => !!x))];
+
 /**
- * Picks the song each slide plays: one that belongs to what the slide is about. Every slide
- * gets a different song where possible, so all five top songs play, plus songs from the top
- * genre, artists and album.
+ * Picks the song each slide plays. A slide about something (the #1 song, the top songs, an
+ * artist, an album, a genre) only ever plays a song that belongs to what's on screen; if none
+ * of those songs is on this device, that slide is quiet instead of playing something else.
+ * General slides (intro, minutes, months, persona, summary) play songs from the year's top
+ * listening. Different slides get different songs where possible.
  */
 function songsFor(r: Recap) {
   const used = new Set<string>();
-  const top = r.topTracks.map((t) => playable(t.trackId));
-  const byArtist = (name?: string) => (name ? [...r.topTracks.filter((t) => t.sub && norm(t.sub).includes(norm(name))).map((t) => playable(t.trackId)), ...librarySongs((a) => norm(a) === norm(name))] : []);
-  const byAlbum = (name?: string) => (name ? librarySongs((_, al) => norm(al) === norm(name)) : []);
-  const byGenre = (g?: string) => (g ? librarySongs((a) => genreOf(a) === g) : []);
-  const everything = librarySongs(() => true);
-  /** The first candidate not used by another slide yet (or, failing that, any song not used yet). */
-  const pick = (...lists: (string | undefined)[][]) => {
-    const flat = lists.flat().filter((x): x is string => !!x);
-    const fresh = flat.find((id) => !used.has(id)) ?? everything.find((id) => !used.has(id)) ?? flat[0] ?? everything[0];
-    if (fresh) used.add(fresh);
-    return fresh;
+  const metaOf = (id: string) => {
+    const t = get().library.tracks[id];
+    return t ? effectiveMeta(t) : null;
   };
-  // The most specific slides choose first.
+  // The year's songs that are on this device, most listened first (includes other devices'
+  // listening when device sync is on).
+  const yearTracks = combinedYear(String(r.year))?.tracks ?? {};
+  const yearSongs = uniq(Object.entries(yearTracks).sort((a, b) => b[1] - a[1]).map(([id]) => playable(id)));
+  const shownTop = uniq(r.topTracks.map((t) => playable(t.trackId)));
+  const hasArtist = (id: string, name: string) => !!metaOf(id)?.artists.some((a) => norm(a) === norm(name));
+  const byArtist = (name?: string) =>
+    name ? uniq([...yearSongs.filter((id) => hasArtist(id, name)), ...librarySongs((a) => norm(a) === norm(name))]) : [];
+  const byAlbum = (name?: string) =>
+    name ? uniq([...yearSongs.filter((id) => norm(metaOf(id)?.album ?? "") === norm(name)), ...librarySongs((_, al) => norm(al) === norm(name))]) : [];
+  const byGenre = (g?: string) =>
+    g ? uniq([...yearSongs.filter((id) => genreOf(metaOf(id)?.artists[0] ?? "") === g), ...librarySongs((a) => genreOf(a) === g)]) : [];
+  /** First candidate no other slide uses; else a repeat; strict slides never go further. */
+  const pick = (strict: boolean, ...lists: string[][]) => {
+    const flat = uniq(lists.flat());
+    let id = flat.find((x) => !used.has(x)) ?? flat[0];
+    if (!id && !strict) id = shownTop.find((x) => !used.has(x)) ?? yearSongs.find((x) => !used.has(x)) ?? shownTop[0] ?? yearSongs[0];
+    if (id) used.add(id);
+    return id;
+  };
   const out: Record<string, string | undefined> = {};
-  out.topsong = pick([top[0]]);
-  out.toptracks = pick([top[1]]);
-  out.topalbum = pick(byAlbum(r.topAlbums[0]?.name));
-  out.topartist = pick(byArtist(r.topArtists[0]?.name));
-  out.topartists = pick(byArtist(r.topArtists[1]?.name), byArtist(r.topArtists[2]?.name));
-  out.genre = pick(byGenre(r.topGenres[0]?.name), byGenre(r.topGenres[1]?.name));
-  out.intro = pick([top[2]]);
-  out.minutes = pick([top[3]]);
-  out.months = pick([top[4]]);
-  out.persona = pick(byGenre(r.topGenres[1]?.name), byArtist(r.topArtists[3]?.name), byArtist(r.topArtists[4]?.name));
-  // The summary brings back the year's #1.
-  out.summary = top[0] ?? out.topsong;
+  // The most specific slides choose first.
+  out.topsong = pick(true, uniq([playable(r.topTracks[0]?.trackId)]));
+  out.toptracks = pick(true, shownTop.slice(1), shownTop);
+  out.topalbum = pick(true, byAlbum(r.topAlbums[0]?.name));
+  out.topartist = pick(true, byArtist(r.topArtists[0]?.name));
+  out.topartists = pick(true, ...r.topArtists.slice(1).map((a) => byArtist(a.name)), byArtist(r.topArtists[0]?.name));
+  out.genre = pick(true, ...r.topGenres.map((g) => byGenre(g.name)));
+  out.intro = pick(false, shownTop.slice(2));
+  out.minutes = pick(false, shownTop.slice(3));
+  out.months = pick(false, shownTop.slice(4), yearSongs);
+  out.persona = pick(false, byGenre(r.topGenres[0]?.name), ...r.topArtists.map((a) => byArtist(a.name)));
+  // The summary brings back the year's #1 (or the top song that's on this device).
+  out.summary = out.topsong ?? shownTop[0] ?? yearSongs[0];
   return out;
 }
 

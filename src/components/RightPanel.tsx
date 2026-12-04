@@ -32,7 +32,7 @@ function LyricsCard() {
   useEffect(() => {
     userScrolled.current = false;
   }, [track?.id]);
-  const cur = lyrics ? activeLine(lyrics, position) : -1;
+  const cur = lyrics ? activeLine(lyrics, position, track?.lyricsOffset ?? 0) : -1;
 
   // Synced lyrics: keep the current line at the top.
   useEffect(() => {
@@ -80,7 +80,7 @@ function LyricsCard() {
         onPointerDown={(e) => e.target === e.currentTarget && (userScrolled.current = true)}
       >
         {lines.map((l, i) => (
-          <p key={i} className={`${synced && i === cur ? "on" : ""} ${synced && i < cur ? "past" : ""}`} onClick={synced ? () => seek(l.time) : undefined}>
+          <p key={i} className={`${synced && i === cur ? "on" : ""} ${synced && i < cur ? "past" : ""}`} onClick={synced ? () => seek(Math.max(0, l.time + (track?.lyricsOffset ?? 0))) : undefined}>
             <span>{l.text || "\u2022 \u2022 \u2022"}</span>
           </p>
         ))}

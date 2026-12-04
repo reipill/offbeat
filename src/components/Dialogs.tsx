@@ -15,6 +15,8 @@ import { updatePlaylist } from "../actions";
 import { officialRecap, makeDevRecap } from "../recap";
 import { headerShade } from "../theme";
 import { queueTempo } from "../analysis";
+import { PairDeviceDialog } from "./Devices";
+import { MultiEditDialog } from "./MultiEdit";
 
 const close = () => set({ dialog: null });
 
@@ -36,6 +38,10 @@ export function Dialogs() {
       return <EditTrackDialog trackId={dialog.trackId} />;
     case "match":
       return <MatchDialog trackId={dialog.trackId} />;
+    case "pairDevice":
+      return <PairDeviceDialog />;
+    case "multiEdit":
+      return <MultiEditDialog trackIds={dialog.trackIds} />;
   }
 }
 
