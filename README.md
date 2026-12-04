@@ -224,3 +224,5 @@ Pairing uses SPAKE2: the code is never sent over the network, and a wrong code g
 ---
 
 <div align="center"><sub>Built with Tauri, React and Rust.</sub></div>
+
+<div align="center"><sub>This app is built with AI assistance.</sub></div>

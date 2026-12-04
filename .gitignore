@@ -7,7 +7,7 @@ src-tauri/gen/
 # Unfinished playlist exports
 *.zip.part
 
-# Local environment files
+# Local environment
 .env
 .env.*
 
@@ -23,5 +23,5 @@ desktop.ini
 .vscode/*
 !.vscode/extensions.json
 
-# Updater signing key (never commit the private key)
+# Update key
 *.key
