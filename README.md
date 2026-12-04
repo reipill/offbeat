@@ -209,3 +209,5 @@ To move to another computer, copy both folders and set the music folder in Setti
 ---
 
 <div align="center"><sub>Built with Tauri, React and Rust.</sub></div>
+
+<div align="center"><sub>This app is built with AI assistance.</sub></div>
