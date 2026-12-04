@@ -158,6 +158,8 @@ export interface Library {
   playlists: Playlist[];
   folders?: Folder[];
   savedAlbums?: SavedAlbum[];
+  /** Other ids of a song this library keeps under one id (see dupes.ts). */
+  aliases?: Record<string, string>;
 }
 
 export type AudioFormat = "m4a" | "mp3" | "opus";

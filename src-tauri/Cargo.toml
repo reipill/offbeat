@@ -1,6 +1,6 @@
 [package]
 name = "offbeat"
-version = "0.4.0"
+version = "0.4.1"
 description = "Music player that mirrors Spotify playlists to local files"
 edition = "2021"
 

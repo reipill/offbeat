@@ -1,6 +1,6 @@
 // Device sync UI: the Devices settings page, pairing dialogs, and song transfer progress.
 import { useEffect, useState } from "react";
-import { devsync, refreshStatus, sendSongs, sendableSongs, type SyncStatus } from "../devsync";
+import { devsync, refreshStatus, sendSongs, sendableSongs, sendableTracks, type SyncStatus } from "../devsync";
 import { Icon } from "../icons";
 import { timeAgo } from "../meta";
 import { ask, get, set, toast, useStore, type MenuItem } from "../store";
@@ -398,6 +398,23 @@ export function sendMenuItem(p: Playlist): MenuItem | null {
     hint: !count ? "No downloaded songs" : undefined,
     submenu: near.length
       ? near.map((m) => ({ label: m.name, onClick: () => sendSongs(m.id, p) }))
+      : [{ label: "No devices on this network", disabled: true }],
+  };
+}
+
+/** "Send to device" for selected songs (downloaded ones go; only devices on this network). */
+export function sendTracksMenuItem(ids: string[]): MenuItem | null {
+  const s = get().sync;
+  if (!s?.inGroup) return null;
+  const count = sendableTracks(ids).length;
+  const near = s.members.filter((m) => !m.me && m.nearby);
+  return {
+    label: ids.length > 1 && count ? `Send ${count} song${count === 1 ? "" : "s"} to device` : "Send to device",
+    icon: "download",
+    disabled: !count,
+    hint: !count ? (ids.length > 1 ? "None of these are downloaded" : "Not downloaded") : undefined,
+    submenu: near.length
+      ? near.map((m) => ({ label: m.name, onClick: () => sendSongs(m.id, ids) }))
       : [{ label: "No devices on this network", disabled: true }],
   };
 }

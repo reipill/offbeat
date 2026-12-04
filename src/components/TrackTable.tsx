@@ -24,6 +24,7 @@ import { get, navigate, openMenu, set, toast, useStore, type MenuItem } from "..
 import { albumKeyOf } from "../albums";
 import type { Playlist, PlaylistEntry, Track } from "../types";
 import { Cover, IconButton } from "./common";
+import { sendTracksMenuItem } from "./Devices";
 
 export interface Row {
   track: Track;
@@ -139,6 +140,8 @@ export function buildMenu(ids: string[], playlist: Playlist | undefined, context
       items.push({ label: "Remove download", icon: "minus", onClick: () => confirmRemoveDownloads(ids) });
     }
   }
+  const send = sendTracksMenuItem(ids);
+  if (send) items.push(send);
   if (single?.filePath) {
     items.push({
       label: "Show in folder",

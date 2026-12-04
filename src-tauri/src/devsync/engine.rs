@@ -882,9 +882,15 @@ impl Engine {
                 } else {
                     self.pairing.lock().unwrap().nearby.remove(&id);
                 }
+                // Every Offbeat device seen on this network is remembered, members or not: a
+                // device usually shows up here before pairing finishes (and mDNS only reports it
+                // once), so checking membership now would leave a new partner "not nearby".
+                let first = self.lan_seen.lock().unwrap().insert(id.clone(), Instant::now()).is_none();
                 let member = self.state.lock().unwrap().is_member(&id);
+                if first {
+                    self.emit_status();
+                }
                 if member {
-                    let first = self.lan_seen.lock().unwrap().insert(id.clone(), Instant::now()).is_none();
                     // A device came back on the network: if it was being retried, try now.
                     let mut peers = self.peers.lock().unwrap();
                     let p = peers.entry(id).or_default();
@@ -894,9 +900,6 @@ impl Engine {
                         self.wake.notify_one();
                     }
                     drop(peers);
-                    if first {
-                        self.emit_status();
-                    }
                 }
             } else if let DiscoveryEvent::Expired { endpoint_id } = ev {
                 let id = endpoint_id.to_string();

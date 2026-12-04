@@ -1,25 +1,58 @@
-# Builds Offbeat for Windows, macOS and Linux and attaches the installers to a GitHub Release.
+# Builds Offbeat for Windows, macOS and Linux and publishes a GitHub Release.
 #
-# Start it by either:
-#   - pushing a version tag:   git tag v0.1.0  &&  git push origin v0.1.0
-#   - or running it by hand:   GitHub -> Actions -> Release -> Run workflow
+# Automatic: change the version (npm run version:set patch), commit and push to main. If there's
+# no release for that version yet, every platform is built and the release is published when all
+# of them are done. Installed copies then offer the update on their own.
 #
-# The release is created as a draft named after the version in src-tauri/tauri.conf.json.
-# Check it on the Releases page, then click "Publish release".
+# Also runs on a pushed version tag (git tag v0.4.2 && git push origin v0.4.2), or by hand:
+# GitHub -> Actions -> Release -> Run workflow.
 
 name: Release
 
 on:
   push:
+    branches: [main]
+    # Only a version change starts a release (tag pushes ignore this filter).
+    paths: ["src-tauri/tauri.conf.json"]
     tags: ["v*"]
   workflow_dispatch:
 
 permissions:
   contents: write # needed to create the release and upload files
 
+# One release run per version at a time.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  check:
+    name: Is this a new version?
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      build: ${{ steps.v.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          # A published release for this version already exists: nothing to do.
+          if gh release view "v$VERSION" --json isDraft -q '.isDraft' 2>/dev/null | grep -q false; then
+            echo "v$VERSION is already released."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Releasing v$VERSION."
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     name: Build (${{ matrix.name }})
+    needs: check
+    if: needs.check.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -85,3 +118,13 @@ jobs:
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+  publish:
+    name: Publish the release
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    steps:
+      # Published only once every platform uploaded, so the updater never sees half a release.
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "v${{ needs.check.outputs.version }}" --repo "${{ github.repository }}" --draft=false --latest

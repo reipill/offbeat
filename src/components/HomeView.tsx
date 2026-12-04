@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createLocalPlaylist, importMusic, installDownloadTools, syncAll } from "../actions";
+import { createLocalPlaylist, importMusic, installDownloadTools, syncEverything } from "../actions";
 import { libraryAlbums, onGenres, type AlbumInfo } from "../albums";
 import { Icon } from "../icons";
 import { effectiveMeta, plural } from "../meta";
@@ -212,7 +212,8 @@ export function HomeView() {
   const library = useStore((s) => s.library);
   const recent = useStore((s) => s.stats.recent);
   const recaps = useStore((s) => s.recaps);
-  const syncing = useStore((s) => Object.values(s.syncing).some(Boolean));
+  const syncing = useStore((s) => Object.values(s.syncing).some(Boolean) || !!s.sync?.syncing);
+  const inGroup = useStore((s) => !!s.sync?.inGroup);
   const gv = useGenreVersion();
   const recentCard = useRecentCard();
   const playlists = library.playlists;
@@ -300,7 +301,15 @@ export function HomeView() {
           </div>
         )}
         <div className="home-actions">
-          {hasSynced && <IconButton icon={syncing ? "spinner" : "sync"} label="Sync all playlists" size={22} onClick={syncAll} disabled={syncing} />}
+          {(hasSynced || inGroup) && (
+            <IconButton
+              icon={syncing ? "spinner" : "sync"}
+              label={inGroup && hasSynced ? "Sync Spotify playlists and your devices" : inGroup ? "Sync your devices" : "Sync all playlists"}
+              size={22}
+              onClick={syncEverything}
+              disabled={syncing}
+            />
+          )}
           <span data-tour="import">
             <IconButton icon="import" label="Import music from your computer" size={22} onClick={() => importMusic("files")} />
           </span>

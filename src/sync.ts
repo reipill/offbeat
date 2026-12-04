@@ -10,6 +10,8 @@ export interface SyncPlan {
   protectedCount: number;
   needsConfirm: boolean;
   reasons: string[];
+  /** Spotify ids that were mapped to the id this library already uses for the same song. */
+  aliased: string[];
 }
 
 /** Ignored and hand-added entries are never removed or modified by sync. */
@@ -31,8 +33,17 @@ function dedupe(tracks: SourceTrack[]): SourceTrack[] {
   return tracks.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)));
 }
 
-export function planSync(pl: Playlist, fetched: FetchedPlaylist): SyncPlan {
-  const incoming = dedupe(fetched.tracks);
+export function planSync(pl: Playlist, fetched: FetchedPlaylist, aliases: Record<string, string> = {}): SyncPlan {
+  // A song this library keeps under another id (same recording, different Spotify id).
+  const aliased: string[] = [];
+  const mapped = fetched.tracks.map((t) => {
+    let id = t.id;
+    for (let i = 0; i < 8 && aliases[id]; i++) id = aliases[id];
+    if (id === t.id) return t;
+    aliased.push(id);
+    return { ...t, id };
+  });
+  const incoming = dedupe(mapped);
   const incomingIds = new Set(incoming.map((t) => t.id));
   const current = new Map(pl.entries.map((e) => [e.trackId, e]));
 
@@ -58,6 +69,7 @@ export function planSync(pl: Playlist, fetched: FetchedPlaylist): SyncPlan {
     protectedCount: pl.entries.length - syncedCount,
     needsConfirm: !!pl.lastSynced && reasons.length > 0,
     reasons,
+    aliased,
   };
 }
 
@@ -83,7 +95,7 @@ export function applySync(lib: Library, plan: SyncPlan): Library {
     const existing = tracks[st.id];
     if (!existing) {
       tracks[st.id] = newTrack(st);
-    } else if (!ignoredSomewhere.has(st.id)) {
+    } else if (!ignoredSomewhere.has(st.id) && !plan.aliased.includes(st.id)) {
       // Refresh Spotify's metadata but keep anything Spotify didn't send this time
       // (link scrapes don't include album info). User overrides live separately.
       const merged = { ...existing.source };

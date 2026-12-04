@@ -8,6 +8,7 @@ import { listen } from "@tauri-apps/api/event";
 import { effectiveMeta, fileStem, uid } from "./meta";
 import { ask, get, mutateLibrary, set, toast, useStore } from "./store";
 import type { Folder, Library, Playlist, PlaylistEntry, Source, SourceTrack, Track, YearStats } from "./types";
+import { canonicalId, mergeDuplicates, normText, sameSong } from "./dupes";
 
 // ------------------------------------------------------------------ types from Rust
 
@@ -302,6 +303,8 @@ async function applyRemote(recs: Records) {
     const src = validTrackSource(f.src, id);
     if (!src) continue;
     const ov = f.ov && typeof f.ov === "object" ? (f.ov as Track["overrides"]) : {};
+    // This library keeps the same song under another id: nothing to add.
+    if (canonicalId(lib, id) !== id) continue;
     const cur = lib.tracks[id];
     if (!cur) {
       lib.tracks[id] = { id, source: src, fallback: {}, overrides: ov, status: "pending", addedAt: new Date().toISOString(), fromDevice: true, rating: num(f.rt), lyricsOffset: num(f.lo) };
@@ -379,10 +382,12 @@ async function applyRemote(recs: Records) {
     const bar = key.indexOf("|");
     if (bar < 0) continue;
     const sid = key.slice(3, bar);
-    const trackId = key.slice(bar + 1);
+    const f = recs[key];
+    // A song this library keeps under another id goes in as that id. (Removals only ever
+    // apply to the exact id, so another device dropping its copy doesn't remove ours.)
+    const trackId = f.del === true ? key.slice(bar + 1) : canonicalId(lib, key.slice(bar + 1));
     const p = bySid.get(sid);
     if (!p || p.noDeviceSync) continue;
-    const f = recs[key];
     if (!touched.has(p)) {
       p.entries = [...p.entries];
       touched.add(p);
@@ -422,6 +427,8 @@ async function applyRemote(recs: Records) {
   }
 
   mutateLibrary(() => lib);
+  // Two devices may have the same song under different ids: keep one.
+  await mergeSameSongs();
 
   if (retag.length) {
     const { writeTagsFor } = await import("./downloads");
@@ -433,11 +440,29 @@ async function applyRemote(recs: Records) {
   }
 }
 
+/** Merges songs the library has under two ids (only while syncing between devices). */
+export async function mergeSameSongs() {
+  if (!inGroup) return;
+  const { lib, spare } = mergeDuplicates(get().library);
+  if (lib === get().library) return;
+  mutateLibrary(() => lib);
+  if (spare.length) {
+    const { handleOrphans } = await import("./actions");
+    await handleOrphans(spare, "Your other device has these songs under a different Spotify version, so each is now one song and these are spare copies");
+  }
+}
+
 // ------------------------------------------------------------------ sending the library
 
 let projectTimer: number | undefined;
 let lastLibrary: Library | null = null;
 let inGroup = false;
+
+/** Sends library changes right away (instead of after the short wait). */
+export async function flushProjection() {
+  window.clearTimeout(projectTimer);
+  await sendProjection();
+}
 
 function scheduleProjection() {
   window.clearTimeout(projectTimer);
@@ -518,9 +543,14 @@ async function sendBaseline() {
 
 /** Songs in a playlist that are downloaded here, for sending to another device. */
 export function sendableSongs(p: Playlist) {
+  return sendableTracks(p.entries.map((e) => e.trackId));
+}
+
+/** Of these songs, the ones downloaded on this device, ready to send. */
+export function sendableTracks(ids: string[]) {
   const tracks = get().library.tracks;
-  return p.entries
-    .map((e) => tracks[e.trackId])
+  return [...new Set(ids)]
+    .map((id) => tracks[id])
     .filter((t): t is Track => !!t?.filePath && t.status === "downloaded")
     .map((t) => {
       const m = effectiveMeta(t);
@@ -528,10 +558,10 @@ export function sendableSongs(p: Playlist) {
     });
 }
 
-export async function sendSongs(device: string, p: Playlist) {
-  const songs = sendableSongs(p);
+export async function sendSongs(device: string, p: Playlist | string[]) {
+  const songs = Array.isArray(p) ? sendableTracks(p) : sendableSongs(p);
   if (!songs.length) {
-    toast("None of this playlist's songs are downloaded on this device.");
+    toast(Array.isArray(p) ? "Those songs aren't downloaded on this device." : "None of this playlist's songs are downloaded on this device.");
     return;
   }
   try {
@@ -541,18 +571,32 @@ export async function sendSongs(device: string, p: Playlist) {
   }
 }
 
-const normKey = (title: string, artist: string) =>
-  `${title}|${artist}`.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/\(.*?\)|\[.*?\]/g, "").replace(/[^a-z0-9|]+/g, "");
+/** An offered song as a track, to compare with the library. */
+const asTrack = (s: OfferSong): Track => ({
+  id: s.id,
+  source: { id: s.id, origin: "spotify", title: s.title, artists: s.artists, durationMs: s.duration_ms },
+  fallback: {},
+  overrides: {},
+  status: "pending",
+  addedAt: "",
+});
 
-/** Which offered songs this device doesn't have yet (same id, or same title and artist). */
+/** The track in this library an offered song belongs to (same id, or the same song). */
+function localMatch(s: OfferSong): Track | undefined {
+  const lib = get().library;
+  const direct = lib.tracks[canonicalId(lib, s.id)];
+  if (direct) return direct;
+  const t = asTrack(s);
+  const key = normText(s.title);
+  return Object.values(lib.tracks).find((o) => normText(effectiveMeta(o).title) === key && sameSong(t, o));
+}
+
+/** Which offered songs this device doesn't have downloaded yet. */
 function songsToReceive(songs: OfferSong[]): OfferSong[] {
-  const tracks = Object.values(get().library.tracks).filter((t) => t.filePath && t.status === "downloaded");
-  const ids = new Set(tracks.map((t) => t.id));
-  const names = new Set(tracks.map((t) => {
-    const m = effectiveMeta(t);
-    return normKey(m.title, m.artists[0] ?? "");
-  }));
-  return songs.filter((s) => !ids.has(s.id) && !names.has(normKey(s.title, s.artists[0] ?? "")));
+  return songs.filter((s) => {
+    const m = localMatch(s);
+    return !(m?.filePath && m.status === "downloaded");
+  });
 }
 
 const mb = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
@@ -588,6 +632,9 @@ async function onOffer(o: { offer: number; from: string; songs: OfferSong[]; tot
 }
 
 function onFileReceived(r: { id: string; path: string; song: OfferSong }) {
+  // The song as this library knows it (it may have a different id here).
+  const match = localMatch(r.song);
+  if (match) r = { ...r, id: match.id };
   mutateLibrary((lib) => {
     const cur = lib.tracks[r.id];
     const track: Track = cur
@@ -684,6 +731,7 @@ export async function initDevsync() {
     // Catch up with anything that arrived while the app wasn't showing it.
     const view = await invoke<Records>("devsync_library").catch(() => ({}) as Records);
     await applyRemote(view);
+    await mergeSameSongs();
     refreshRemoteStats();
   }
   // Library edits go to the other devices (the Rust side only sends what changed).

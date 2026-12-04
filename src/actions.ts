@@ -34,7 +34,7 @@ import { applyTheme } from "./theme";
 import { loadFrozenMixes } from "./mixes";
 import { initDiscord } from "./discord";
 import { initUpdater } from "./updater";
-import { initDevsync } from "./devsync";
+import { devsync, flushProjection, initDevsync, mergeSameSongs } from "./devsync";
 import { applyTexture, initCoverTheme } from "./coverTheme";
 
 // ------------------------------------------------------------------ startup
@@ -219,7 +219,7 @@ async function addSynced(source: Source, fetched: FetchedPlaylist, download: boo
   const pl = { ...playlistFromFetched(source, fetched), download, order: nextOrder(undefined) };
   mutateLibrary((lib) => {
     const withPl = { ...lib, playlists: [...lib.playlists, pl] };
-    return applySync(withPl, planSync(pl, fetched));
+    return applySync(withPl, planSync(pl, fetched, withPl.aliases));
   });
   if (stay) toast(`Added "${pl.name}"`);
   else navigate({ kind: "playlist", id: pl.id });
@@ -299,7 +299,7 @@ export async function syncPlaylistWith(playlistId: string | undefined, target: S
       ),
     };
     const pl = withSource.playlists.find((p) => p.id === id)!;
-    return applySync(withSource, planSync(pl, fetched));
+    return applySync(withSource, planSync(pl, fetched, withSource.aliases));
   });
   const pl = get().library.playlists.find((p) => p.id === id);
   toast(`"${pl?.name ?? fetched.name}" is now synced with Spotify`);
@@ -456,7 +456,7 @@ export async function resync(id: string) {
   set((s) => ({ syncing: { ...s.syncing, [id]: true } }));
   try {
     const fetched = await fetchSource(pl.source);
-    const plan = planSync(pl, fetched);
+    const plan = planSync(pl, fetched, get().library.aliases);
     if (plan.needsConfirm) {
       const choice = await ask({
         title: "Check this sync before applying",
@@ -476,6 +476,7 @@ export async function resync(id: string) {
     toast(`Synced "${fetched.name}"${parts.length ? `: ${parts.join(", ")}` : ": no changes"}`);
     if (pl.download) enqueue(plan.added.map((t) => t.id));
     await handleOrphans(plan.removed, `They were removed from "${fetched.name}" on Spotify`);
+    await mergeSameSongs();
   } catch (e) {
     toast(`Sync failed: ${errText(e)}`, "error");
   } finally {
@@ -485,6 +486,18 @@ export async function resync(id: string) {
 
 export async function syncAll() {
   for (const p of get().library.playlists) if (isSynced(p)) await resync(p.id);
+}
+
+/** The Home "Sync" button: your other devices first, then Spotify, then the result goes back
+ *  to the devices right away (instead of in the next 30-second window). */
+export async function syncEverything() {
+  const inGroup = !!get().sync?.inGroup;
+  if (inGroup) devsync.syncNow().catch(() => {});
+  await syncAll();
+  if (inGroup) {
+    await flushProjection();
+    devsync.syncNow().catch(() => {});
+  }
 }
 
 /**
