@@ -27,13 +27,14 @@ function LyricTicker({ track, left, width, top }: { track: Track | undefined; le
   const lines = lyrics?.synced ?? null;
   const cur = lyrics && lines ? activeLine(lyrics, position) : -1;
   useLayoutEffect(() => {
+    // Center the current line in the space between the clef and the record.
     const el = row.current?.children[Math.max(0, cur)] as HTMLElement | undefined;
-    setTx(el ? -el.offsetLeft : 0);
+    setTx(el ? width / 2 - (el.offsetLeft + el.offsetWidth / 2) : width / 2);
   }, [cur, lines, width]);
   if (!lines?.length || width < 160) return null;
   return (
-    <div className="rv-lyrics" style={{ left, width, top }}>
-      <div className="rv-lyrics-row" ref={row} style={{ transform: `translateX(${tx}px)`, gap: Math.max(80, width * 0.35) }}>
+    <div className="rv-lyrics" style={{ left, width, top, ["--line-max" as any]: `${Math.round(width * 0.8)}px` }}>
+      <div className="rv-lyrics-row" ref={row} style={{ transform: `translateX(${tx}px)`, gap: Math.max(120, width * 0.45) }}>
         {lines.map((l, i) => (
           <span key={i} className={i === cur ? "on" : i < cur ? "past" : "next"}>
             {l.text || "\u266A"}
@@ -365,8 +366,8 @@ function Record({ closing }: { closing: boolean }) {
         {(() => {
           // Same layout numbers as the staff drawn on the canvas.
           const gap = Math.max(14, Math.min(26, size.h / 20));
-          const startX = 36 + gap * 3.4;
-          const endX = recLeft + S * 0.08 - gap;
+          const startX = 36 + gap * 4.2;
+          const endX = recLeft - gap;
           return <LyricTicker track={track} left={startX} width={endX - startX} top={size.h / 2 + gap * 3.6} />;
         })()}
       </div>

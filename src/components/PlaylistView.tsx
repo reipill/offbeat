@@ -188,7 +188,7 @@ export function PlaylistView({ id }: { id: string }) {
         bannerCrop={playlist.bannerCrop}
         badge={
           isSynced(playlist) ? (
-            <span className="synced-badge" title={`${playlist.source.kind === "api" ? "Synced from your Spotify account" : "Synced from Spotify"}. Right-click the playlist to de-sync.`}>
+            <span className="synced-badge" title={playlist.source.kind === "api" ? "Synced from your Spotify account" : "Synced from Spotify"}>
               <Icon name="sync" size={12} />
             </span>
           ) : undefined

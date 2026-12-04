@@ -6,15 +6,23 @@ import { set, useStore } from "../store";
 export function UpdateBanner() {
   const u = useStore((s) => s.update);
   if (!u || u.dismissed) return null;
-  const busy = u.progress != null;
+  const busy = u.progress != null && !u.ready;
   return (
     <div className="update-banner">
       <div className="update-icon">
         <Icon name={busy ? "spinner" : "download"} size={20} />
       </div>
       <div className="update-text">
-        <strong>Offbeat {u.version} is available</strong>
-        <small>{busy ? (u.progress! >= 1 ? "Installing… Offbeat will restart." : `Downloading… ${Math.round(u.progress! * 100)}%`) : "Install it now? Your library and settings stay as they are."}</small>
+        <strong>{u.ready ? `Offbeat ${u.version} is ready` : `Offbeat ${u.version} is available`}</strong>
+        <small>
+          {busy && !u.ready
+            ? u.progress! >= 1
+              ? "Installing… Offbeat will restart."
+              : `Downloading… ${Math.round(u.progress! * 100)}%`
+            : u.ready
+              ? "It installs by itself once the music is paused. Your library and settings stay as they are."
+              : "Install it now? Your library and settings stay as they are."}
+        </small>
         {busy && (
           <div className="update-bar">
             <i style={{ width: `${Math.round((u.progress ?? 0) * 100)}%` }} />
@@ -27,7 +35,7 @@ export function UpdateBanner() {
             Later
           </button>
           <button className="btn primary small" onClick={installUpdate}>
-            Update
+            {u.ready ? "Restart now" : "Update"}
           </button>
         </div>
       )}

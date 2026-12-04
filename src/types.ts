@@ -197,6 +197,8 @@ export interface Settings {
   normalize: boolean;
   /** Try to keep AI-made songs out of Discover Weekly. */
   filterAiDiscover: boolean;
+  /** Download new versions in the background and install them when the music is paused. */
+  autoUpdate: boolean;
   /** Photo album view: random order. */
   photoShuffle: boolean;
   /** Photo album view: turn the page every this many beats. */

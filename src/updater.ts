@@ -1,21 +1,34 @@
 // Self-updating from GitHub Releases (Tauri updater). Checks shortly after launch and every few
-// hours; when a newer signed release is out, a banner offers to install it and restart.
+// hours. With auto-updates on (the default), a new version downloads quietly in the background
+// and installs at a quiet moment: right away if nothing is playing, otherwise once the music has
+// been paused or stopped for a little while. With auto-updates off, a banner asks first.
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { errText } from "./api";
-import { set, toast } from "./store";
+import { get, set, toast, useStore } from "./store";
 
 let pending: Update | null = null;
 let checking = false;
+let downloaded = false;
+let downloading: Promise<boolean> | null = null;
+
+function setUpdate(patch: Partial<NonNullable<ReturnType<typeof get>["update"]>>) {
+  set((s) => (s.update ? { update: { ...s.update, ...patch } } : {}));
+}
 
 export async function checkForUpdates(manual = false): Promise<"available" | "none" | "error"> {
   if (checking) return "none";
+  if (pending) {
+    if (!manual && get().settings.autoUpdate && !downloaded && !downloading) autoUpdate();
+    return "available";
+  }
   checking = true;
   try {
     const u = await check();
     if (u) {
       pending = u;
-      set({ update: { version: u.version, notes: u.body ?? "", progress: null, dismissed: false } });
+      set({ update: { version: u.version, notes: u.body ?? "", progress: null, dismissed: false, auto: false, ready: false } });
+      if (get().settings.autoUpdate && !manual) autoUpdate();
       return "available";
     }
     if (manual) toast("You're on the latest version.");
@@ -28,26 +41,84 @@ export async function checkForUpdates(manual = false): Promise<"available" | "no
   }
 }
 
-/** Downloads and installs the update, then restarts Offbeat. */
-export async function installUpdate() {
-  if (!pending) return;
+/** Downloads the update (once). Progress shows only when someone asked for the update. */
+function download(showProgress: boolean): Promise<boolean> {
+  if (downloaded) return Promise.resolve(true);
+  if (downloading) return downloading;
+  const u = pending;
+  if (!u) return Promise.resolve(false);
   let total = 0;
   let got = 0;
-  try {
-    set((s) => (s.update ? { update: { ...s.update, progress: 0 } } : {}));
-    await pending.downloadAndInstall((ev) => {
+  downloading = u
+    .download((ev) => {
+      if (!showProgress && !get().update?.progress) return;
       if (ev.event === "Started") total = ev.data.contentLength ?? 0;
       else if (ev.event === "Progress") {
         got += ev.data.chunkLength;
-        const p = total ? got / total : 0;
-        set((s) => (s.update ? { update: { ...s.update, progress: p } } : {}));
-      } else if (ev.event === "Finished") set((s) => (s.update ? { update: { ...s.update, progress: 1 } } : {}));
+        setUpdate({ progress: total ? got / total : 0 });
+      } else if (ev.event === "Finished") setUpdate({ progress: 1 });
+    })
+    .then(() => {
+      downloaded = true;
+      return true;
+    })
+    .catch((e) => {
+      if (showProgress) toast(`Update failed: ${errText(e)}`, "error");
+      setUpdate({ progress: null });
+      return false;
+    })
+    .finally(() => {
+      downloading = null;
     });
+  return downloading;
+}
+
+async function installNow() {
+  if (!pending || !downloaded) return;
+  try {
+    setUpdate({ progress: 1 });
+    await pending.install();
     await relaunch();
   } catch (e) {
-    set((s) => (s.update ? { update: { ...s.update, progress: null } } : {}));
+    setUpdate({ progress: null });
     toast(`Update failed: ${errText(e)}`, "error");
   }
+}
+
+/** "Update" button: download (with progress), install and restart now. */
+export async function installUpdate() {
+  if (!pending) return;
+  setUpdate({ progress: get().update?.progress ?? 0, dismissed: false });
+  if (await download(true)) await installNow();
+}
+
+/** Auto-update: download quietly, then install when the music isn't playing. */
+async function autoUpdate() {
+  setUpdate({ auto: true, dismissed: true });
+  if (!(await download(false))) {
+    setUpdate({ dismissed: false, auto: false }); // fall back to asking
+    return;
+  }
+  setUpdate({ ready: true, dismissed: false });
+  waitForQuietMoment();
+}
+
+let quietWatch: (() => void) | null = null;
+function waitForQuietMoment() {
+  quietWatch?.();
+  let timer: number | undefined;
+  const consider = () => {
+    window.clearTimeout(timer);
+    const p = get().player;
+    if (!get().settings.autoUpdate) return;
+    // Nothing loaded: install now. Paused: give it a minute in case the music comes back.
+    if (p.index < 0) timer = window.setTimeout(installNow, 3000);
+    else if (!p.playing) timer = window.setTimeout(installNow, 60_000);
+  };
+  consider();
+  quietWatch = useStore.subscribe((s, prev) => {
+    if (s.player.playing !== prev.player.playing || s.player.index !== prev.player.index) consider();
+  });
 }
 
 export function initUpdater() {

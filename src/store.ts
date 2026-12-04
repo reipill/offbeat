@@ -85,7 +85,16 @@ export interface AppState {
   /** The first-launch walkthrough is showing. */
   tutorialOpen: boolean;
   /** A newer release is available (progress: null until installing, then 0..1). */
-  update: { version: string; notes: string; progress: number | null; dismissed: boolean } | null;
+  update: {
+    version: string;
+    notes: string;
+    progress: number | null;
+    dismissed: boolean;
+    /** Being handled by auto-update (downloading quietly). */
+    auto?: boolean;
+    /** Downloaded and waiting for a quiet moment to install. */
+    ready?: boolean;
+  } | null;
 }
 
 export const defaultSettings: Settings = {
@@ -140,6 +149,7 @@ export const defaultSettings: Settings = {
   eqPreamp: 0,
   normalize: true,
   filterAiDiscover: true,
+  autoUpdate: true,
   photoShuffle: false,
   photoFlipBeats: 8,
   tutorialDone: false,

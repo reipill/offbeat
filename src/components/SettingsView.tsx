@@ -186,6 +186,7 @@ function SavedData() {
 }
 
 function AboutSettings() {
+  const autoUpdateOn = useStore((s) => s.settings.autoUpdate);
   const [version, setVersion] = useState("");
   const [busy, setBusy] = useState(false);
   const update = useStore((s) => s.update);
@@ -195,7 +196,7 @@ function AboutSettings() {
   return (
     <section className="settings-section">
       <h2>About</h2>
-      <Row label={`Offbeat ${version}`} hint={update ? `Version ${update.version} is available.` : "Offbeat checks for new versions on GitHub and offers to install them."}>
+      <Row label={`Offbeat ${version}`} hint={update ? (update.ready ? `Version ${update.version} is downloaded and installs when the music is paused.` : `Version ${update.version} is available.`) : "Offbeat checks GitHub for new versions every few hours."}>
         {update ? (
           <button className="btn primary small" onClick={() => (set((s) => (s.update ? { update: { ...s.update, dismissed: false } } : {})), installUpdate())}>
             Update to {update.version}
@@ -220,6 +221,12 @@ function AboutSettings() {
           Show again
         </button>
       </Row>
+      <CheckRow
+        checked={!autoUpdateOn}
+        onChange={(v) => updateSettings({ autoUpdate: !v })}
+        label="Disable auto-updates"
+        hint="Off (default): new versions download in the background and install by themselves once the music is paused. On: Offbeat asks before updating."
+      />
       <Row label="Source code" hint="github.com/reipill/offbeat">
         <button className="btn plain small" onClick={() => openUrl("https://github.com/reipill/offbeat")}>
           <Icon name="external" size={14} /> Open on GitHub
