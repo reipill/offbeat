@@ -1,7 +1,7 @@
 {
   "name": "offbeat",
   "private": true,
-  "version": "0.4.1",
+  "version": "0.4.2",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,13 +11,16 @@
     "version:set": "node scripts/set-version.mjs"
   },
   "dependencies": {
+    "@patdx/kuromoji": "^1.0.4",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2",
     "@tauri-apps/plugin-opener": "^2",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
+    "pinyin-pro": "^3.29.5",
     "react": "^19",
     "react-dom": "^19",
+    "wanakana": "^5.3.1",
     "zustand": "^5"
   },
   "devDependencies": {

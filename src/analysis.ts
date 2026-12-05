@@ -2,6 +2,7 @@
 // and for older songs in the background; stored on the song itself (and in the file's tags),
 // not in a cache. The math runs in a worker, so nothing stutters while a song is analysed.
 import { api } from "./api";
+import { fileBytes } from "./audiofile";
 import { get, mutateLibrary, patchTrack } from "./store";
 import { currentTrackId, refreshNormalize } from "./player";
 import type { Track } from "./types";
@@ -47,15 +48,24 @@ export function analyze(t: Track, force = false): Promise<Analysis | null> {
   return p;
 }
 
+/** Measured natively (fast, off the interface); Opus and anything else it can't read go through the web view. */
+async function measureRaw(path: string): Promise<WorkerResult & { durationMs: number }> {
+  try {
+    return await api.analyzeAudio(path);
+  } catch {
+    const bytes = await fileBytes(path);
+    // Decoding (and resampling) happens inside the web view; the tempo math in a worker.
+    const ctx = new OfflineAudioContext(1, SR, SR);
+    const buf = await ctx.decodeAudioData(bytes);
+    const channels = Array.from({ length: buf.numberOfChannels }, (_, c) => buf.getChannelData(c).slice());
+    return { ...(await tempoInWorker(channels)), durationMs: buf.duration * 1000 };
+  }
+}
+
 async function measure(t: Track): Promise<Analysis | null> {
-  const bytes = await api.readAudioBytes(t.filePath!);
-  // Decoding (and resampling) happens inside the browser off the main thread; the tempo math in a worker.
-  const ctx = new OfflineAudioContext(1, SR, SR);
-  const buf = await ctx.decodeAudioData(bytes);
-  const channels = Array.from({ length: buf.numberOfChannels }, (_, c) => buf.getChannelData(c).slice());
-  const res = await tempoInWorker(channels);
+  const res = await measureRaw(t.filePath!);
   const cur = get().library.tracks[t.id];
-  if (cur && Math.abs((cur.fileDurationMs ?? 0) - buf.duration * 1000) > 500) patchTrack(t.id, { fileDurationMs: Math.round(buf.duration * 1000) });
+  if (cur && res.durationMs > 0 && Math.abs((cur.fileDurationMs ?? 0) - res.durationMs) > 500) patchTrack(t.id, { fileDurationMs: Math.round(res.durationMs) });
   if (cur && res.loudness != null) {
     patchTrack(t.id, { loudness: res.loudness });
     if (currentTrackId() === t.id) refreshNormalize();
@@ -101,21 +111,28 @@ export function queueTempo(ids: string[], front = false) {
   pumpTempo();
 }
 
+/** Songs measured at the same time (measuring runs natively, on its own threads). */
+const PARALLEL = 3;
+
 async function pumpTempo() {
   if (busy) return;
   busy = true;
-  try {
+  const lane = async () => {
     while (queue.length) {
       const id = queue.shift()!;
       const t = get().library.tracks[id];
       if (!t?.filePath || t.status !== "downloaded") continue;
-      await analyze(t, recheck.has(id) || t.loudness === undefined || !t.fileDurationMs);
+      const asked = recheck.has(id);
+      await analyze(t, asked || t.loudness === undefined || !t.fileDurationMs);
       recheck.delete(id);
       progress.done++;
       progressListeners.forEach((f) => f());
-      // Leave room for everything else.
-      await new Promise((r) => setTimeout(r, 400));
+      // Automatic background checks leave a little room between songs; ones you asked for don't wait.
+      if (!asked) await new Promise((r) => setTimeout(r, 150));
     }
+  };
+  try {
+    await Promise.all(Array.from({ length: PARALLEL }, lane));
   } finally {
     busy = false;
   }
@@ -140,11 +157,8 @@ export function tempoProgress() {
   return { ...progress, active: busy || queue.length > 0 };
 }
 
-/** Settings: measure every song's tempo and loudness again (a BPM you typed is left alone). */
-export function recheckAllTempos() {
-  const ids = Object.values(get().library.tracks)
-    .filter((t) => t.filePath && t.status === "downloaded")
-    .map((t) => t.id);
+/** Measures these songs' tempo and loudness again (a BPM you typed is left alone). */
+export function recheckTempos(ids: string[]) {
   ids.forEach((id) => recheck.add(id));
   progress.done = 0;
   progress.total = ids.length;

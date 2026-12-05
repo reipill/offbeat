@@ -1,5 +1,5 @@
 // Yearly Recaps (like Spotify Wrapped). Built from listening stats on Dec 31 and kept forever.
-import { genreOf, loadGenres, norm } from "./albums";
+import { genreOfSong, loadGenres, norm } from "./albums";
 import { api } from "./api";
 import { uid } from "./meta";
 import { get, set } from "./store";
@@ -69,7 +69,7 @@ export async function buildRecap(year: number, dev = false): Promise<Recap> {
         cur.cover = m.cover;
       }
       artistMs.set(k, cur);
-      const g = genreOf(a);
+      const g = genreOfSong(m);
       if (g) genreMs.set(g, (genreMs.get(g) ?? 0) + ms);
     }
     if (m.album) {

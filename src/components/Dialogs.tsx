@@ -1,3 +1,4 @@
+import { fillGenres, genreOf, libraryAlbums, onGenres, styleOf } from "../albums";
 import { useEffect, useMemo, useState } from "react";
 import { chooseMatch, findBySource, saveOverrides, syncPlaylistWith, type SyncTarget } from "../actions";
 import { api, errText } from "../api";
@@ -34,6 +35,8 @@ export function Dialogs() {
       return <RecapReadyDialog year={dialog.year} />;
     case "exportPlaylist":
       return <ExportPlaylistDialog playlistId={dialog.playlistId} />;
+    case "exportAlbum":
+      return <ExportPlaylistDialog albumKey={dialog.albumKey} />;
     case "edit":
       return <EditTrackDialog trackId={dialog.trackId} />;
     case "match":
@@ -174,7 +177,7 @@ function SyncPlaylistDialog({ playlistId }: { playlistId?: string }) {
 
 // ------------------------------------------------------------------ edit metadata
 
-type FieldKey = "title" | "artists" | "album" | "albumArtist" | "trackNumber" | "year" | "coverUrl";
+type FieldKey = "title" | "artists" | "album" | "albumArtist" | "trackNumber" | "year" | "genre" | "style" | "coverUrl";
 const FIELDS: { key: FieldKey; label: string; hint?: string }[] = [
   { key: "title", label: "Title" },
   { key: "artists", label: "Artists", hint: "Separate multiple artists with ;" },
@@ -182,6 +185,8 @@ const FIELDS: { key: FieldKey; label: string; hint?: string }[] = [
   { key: "albumArtist", label: "Album artist" },
   { key: "trackNumber", label: "Track number" },
   { key: "year", label: "Year" },
+  { key: "genre", label: "Genre", hint: "Leave empty to use the artist's genre (looked up online)." },
+  { key: "style", label: "Style", hint: "A narrower genre (foobar2000 has a Style view). Leave empty to use the artist's." },
   { key: "coverUrl", label: "Cover image URL" },
 ];
 
@@ -198,40 +203,32 @@ function fromText(k: FieldKey, s: string): Meta[FieldKey] {
   return s.trim();
 }
 
-export function StarRating({ value, onChange, size = 22 }: { value: number; onChange: (v: number) => void; size?: number }) {
-  const [hover, setHover] = useState(0);
-  const shown = hover || value;
-  return (
-    <div className="stars" onMouseLeave={() => setHover(0)} role="radiogroup" aria-label="Rating">
-      {[1, 2, 3, 4, 5].map((n) => (
-        <button
-          key={n}
-          type="button"
-          className={`star ${n <= shown ? "on" : ""} ${hover && n <= hover ? "hover" : ""}`}
-          onMouseEnter={() => setHover(n)}
-          onClick={() => onChange(n === value ? 0 : n)}
-          title={n === value ? "Clear rating" : `${n} star${n === 1 ? "" : "s"}`}
-          aria-checked={n === value}
-          role="radio"
-        >
-          <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
-            <path d="M12 2.6l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.4l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z" />
-          </svg>
-        </button>
-      ))}
-    </div>
-  );
-}
 
 function EditTrackDialog({ trackId }: { trackId: string }) {
   const track = useStore((s) => s.library.tracks[trackId]);
-  const [rating, setRating] = useState(track?.rating ?? 0);
   const [bpmText, setBpmText] = useState(track?.bpm ? String(Math.round(track.bpm)) : "");
-  const base = useMemo(() => (track ? baseMeta(track) : null), [track]);
+  // Worked out fresh each time: the artist's genre and style can arrive while the dialog is open.
+  const base = track ? baseMeta(track) : null;
+  const [lookedUp, setLookedUp] = useState(false);
   const [values, setValues] = useState<Record<FieldKey, string>>(() => {
     const m = track ? effectiveMeta(track) : null;
     return Object.fromEntries(FIELDS.map((f) => [f.key, m ? toText(m, f.key) : ""])) as Record<FieldKey, string>;
   });
+  // Look up the artist's genre and style if they aren't known yet; the empty fields fill in when
+  // they arrive (a field you've typed in is left alone).
+  useEffect(() => {
+    const fill = () => {
+      const t = useStore.getState().library.tracks[trackId];
+      if (!t) return;
+      const b = baseMeta(t);
+      setValues((v) => ({ ...v, genre: v.genre || b.genre || "", style: v.style || b.style || "" }));
+    };
+    const off = onGenres(fill);
+    const artist = track ? effectiveMeta(track).artists[0] : undefined;
+    if (artist && (!genreOf(artist) || !styleOf(artist))) fillGenres(1, [artist]).catch(() => {}).finally(() => (fill(), setLookedUp(true)));
+    else setLookedUp(true);
+    return off;
+  }, [trackId]);
   if (!track || !base) return null;
 
   const isEdited = (k: FieldKey) => values[k] !== toText(base, k);
@@ -239,7 +236,6 @@ function EditTrackDialog({ trackId }: { trackId: string }) {
     const overrides: Partial<Meta> = {};
     for (const f of FIELDS) if (isEdited(f.key)) (overrides as any)[f.key] = fromText(f.key, values[f.key]);
     close();
-    if ((track.rating ?? 0) !== rating) patchTrack(trackId, { rating: rating || undefined });
     const typed = Number.parseFloat(bpmText);
     const oldBpm = track.bpm ? String(Math.round(track.bpm)) : "";
     if (bpmText.trim() !== oldBpm) {
@@ -281,11 +277,6 @@ function EditTrackDialog({ trackId }: { trackId: string }) {
       <div className="edit-layout">
         <div className="edit-side">
           <Cover url={values.coverUrl || undefined} seed={track.id} size={160} radius={6} />
-          <div className="field rating-field">
-            <span>Your rating</span>
-            <StarRating value={rating} onChange={setRating} />
-            <small className="field-hint">{rating ? `${rating} out of 5` : "Not rated"}</small>
-          </div>
           <label className="field bpm-field">
             <span>
               Tempo (BPM)
@@ -312,7 +303,7 @@ function EditTrackDialog({ trackId }: { trackId: string }) {
                 <input
                   className="text-input"
                   value={values[f.key]}
-                  placeholder={toText(base, f.key) || "Empty"}
+                  placeholder={toText(base, f.key) || ((f.key === "genre" || f.key === "style") && !lookedUp ? "Looking up…" : "Empty")}
                   onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
                 />
                 {isEdited(f.key) && (
@@ -720,9 +711,15 @@ const FORMATS: { id: "mp3" | "m4a" | "opus"; label: string; rates: number[] }[] 
   { id: "opus", label: "Opus", rates: [160, 128, 96, 64] },
 ];
 
-function ExportPlaylistDialog({ playlistId }: { playlistId: string }) {
-  const p = useStore((s) => s.library.playlists.find((x) => x.id === playlistId));
+/** Export a playlist, or an album's downloaded songs, as a .zip. */
+function ExportPlaylistDialog({ playlistId, albumKey }: { playlistId?: string; albumKey?: string }) {
   const tracks = useStore((s) => s.library.tracks);
+  const library = useStore((s) => s.library);
+  const p = useMemo(() => {
+    if (playlistId) return library.playlists.find((x) => x.id === playlistId);
+    const a = albumKey ? libraryAlbums(library).get(albumKey) : undefined;
+    return a ? { name: a.name, description: a.artist, coverUrl: a.cover, entries: a.trackIds.map((trackId) => ({ trackId })) } : undefined;
+  }, [playlistId, albumKey, library]);
   const ffmpegPath = useStore((s) => s.settings.ffmpegPath);
   const [mode, setMode] = useState<"original" | "convert">("original");
   const [format, setFormat] = useState<"mp3" | "m4a" | "opus">("mp3");

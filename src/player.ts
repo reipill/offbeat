@@ -2,8 +2,9 @@
 // (Discover Weekly songs that aren't in the library yet).
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { api, errText } from "./api";
+import { fileUrl, IS_MAC, preloadFile, setInUse } from "./audiofile";
 import { effectiveMeta, resolveImage, trackDuration } from "./meta";
-import { addListen, flushListen, recordContext } from "./stats";
+import { addListen, flushListen, recordContext, recordPlayed } from "./stats";
 import { get, getTrack, patchTrack, set, toast, updateSettings, type PlayerState } from "./store";
 import { applyEq, crackle, ensureGraph, graphReady, normalizeGainDb, rampElementGain, rampTapeFx, resumeGraph, setElementGain, setElementTrim } from "./audiograph";
 
@@ -16,12 +17,61 @@ for (const el of els) {
 }
 let audio = els[0];
 const otherEl = () => (audio === els[0] ? els[1] : els[0]);
+setInUse(() => els.map((el) => el.getAttribute("src") ?? ""));
+
+/**
+ * A tiny silent sound. The webview only lets a player start on its own (no click) once it has
+ * played something after a click, so the second player (used for crossfades) is started once with
+ * this on the first click. Without it, macOS silently refuses to start the next song's fade-in.
+ */
+function silentWav(): string {
+  const n = 800;
+  const buf = new ArrayBuffer(44 + n * 2);
+  const v = new DataView(buf);
+  const w = (o: number, str: string) => [...str].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, "RIFF");
+  v.setUint32(4, 36 + n * 2, true);
+  w(8, "WAVEfmt ");
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true);
+  v.setUint16(22, 1, true);
+  v.setUint32(24, 8000, true);
+  v.setUint32(28, 16000, true);
+  v.setUint16(32, 2, true);
+  v.setUint16(34, 16, true);
+  w(36, "data");
+  v.setUint32(40, n * 2, true);
+  return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+}
+
+let unlocked = false;
+let unlocking = false;
+function unlockOther() {
+  if (unlocked || unlocking) return;
+  const el = otherEl();
+  if (el.getAttribute("src")) return;
+  unlocking = true;
+  const url = silentWav();
+  el.src = url;
+  el.play()
+    .then(() => (unlocked = true))
+    .catch(() => {}) // not after a click: try again next time
+    .finally(() => {
+      unlocking = false;
+      if (el === audio) return;
+      el.pause();
+      el.removeAttribute("src");
+      el.load();
+      URL.revokeObjectURL(url);
+    });
+}
 
 export function getAudio() {
   return audio;
 }
 
 function setupGraph() {
+  unlockOther();
   if (graphReady()) return resumeGraph();
   if (ensureGraph(els)) {
     applyEq(get().settings);
@@ -89,6 +139,7 @@ function prefetchNext(index: number) {
   const next = get().player.queue[index + 1];
   const t = getTrack(next);
   if (next && t && !t.filePath) streamSrc(next).catch(() => {});
+  if (t?.filePath) preloadFile(t.filePath);
 }
 
 let loadToken = 0;
@@ -116,15 +167,30 @@ async function load(index: number, fadeSec = 0, opts: LoadOpts = {}) {
   addedCount = 0;
   addedAfter = index;
   lastTime = 0;
+  fadeStart = null;
   if (fadeSec > 0 && graphReady()) {
     endFade();
     const old = audio;
     audio = otherEl();
-    fading = { el: old, timer: window.setTimeout(endFade, fadeSec * 1000 + 150) };
-    rampElementGain(old, 1, 0, fadeSec);
-    setElementGain(audio, 0);
-    rampElementGain(audio, 0, 1, fadeSec);
-    if (opts.matchRate) rampTapeFx(old, 0.45, fadeSec);
+    const incoming = audio;
+    // The fade starts when the new song is actually audible, not when it's asked to play: on macOS
+    // a song can take a moment to start, and a fade timed from the request was over before then.
+    const asked = performance.now();
+    fading = { el: old, timer: window.setTimeout(endFade, fadeSec * 1000 + 2500) };
+    setElementGain(incoming, 0);
+    fadeStart = () => {
+      fadeStart = null;
+      if (!fading || fading.el !== old || audio !== incoming) return;
+      const len = Math.max(0.3, fadeSec - (performance.now() - asked) / 1000);
+      window.clearTimeout(fading.timer);
+      fading.timer = window.setTimeout(endFade, len * 1000 + 150);
+      rampElementGain(old, 1, 0, len);
+      rampElementGain(incoming, 0, 1, len);
+      if (opts.matchRate) rampTapeFx(old, 0.45, len);
+    };
+    // In case "playing" never comes (it always should), don't leave the new song silent.
+    const mine = fadeStart;
+    window.setTimeout(() => fadeStart === mine && mine(), 1500);
   } else {
     endFade();
     setElementGain(audio, 1);
@@ -139,12 +205,24 @@ async function load(index: number, fadeSec = 0, opts: LoadOpts = {}) {
     // Back to normal speed once the old song has faded out.
     window.setTimeout(() => token === loadToken && el === audio && rateRamp(el, opts.matchRate!, 1, 3, () => token === loadToken), fadeSec * 1000);
   }
-  if (opts.tapeIn) tapeIn(el, () => token === loadToken);
+  if (opts.tapeIn) {
+    // Spins up once the song is really playing (it can take a moment to start on macOS).
+    setElementGain(el, 0);
+    fadeStart = () => {
+      fadeStart = null;
+      if (token === loadToken && el === audio) tapeIn(el, () => token === loadToken);
+    };
+    const mine = fadeStart;
+    window.setTimeout(() => fadeStart === mine && mine(), 1500);
+  }
   patch({ index, position: 0, duration: trackDuration(t) / 1000 });
   recordContext(player.contextId, id);
+  recordPlayed(id);
   updateMediaSession();
   if (t.filePath) {
-    audio.src = convertFileSrc(t.filePath);
+    const url = await fileUrl(t.filePath);
+    if (token !== loadToken) return;
+    audio.src = url;
   } else {
     patch({ playing: false });
     try {
@@ -175,6 +253,12 @@ export function playList(contextId: string, ids: string[], startId?: string) {
   const wasPlaying = get().player.playing;
   patch({ queue, contextId });
   change(queue.indexOf(start), wasPlaying);
+}
+
+/** Play a list on shuffle (turns shuffle on, starting from a random song). */
+export function playListShuffled(contextId: string, ids: string[]) {
+  patch({ shuffle: true });
+  playList(contextId, ids);
 }
 
 /** Picking another song while one plays gets the same tape slowdown as skipping (DJ style). */
@@ -354,18 +438,71 @@ export function prev() {
   const dj = playing && djOn();
   if (audio.currentTime > 3 || index <= 0) {
     if (dj) return void djSwitch("restart", "skip");
-    audio.currentTime = 0;
+    gatedSeek(audio, 0);
+    lastTime = 0;
     return;
   }
   if (dj) djSwitch(index - 1, "skip");
   else load(index - 1);
 }
 
+/** Set by load() during a crossfade: starts the fade once the new song is playing. */
+let fadeStart: (() => void) | null = null;
+
+/**
+ * Moves the playhead with the sound muted until the player has actually arrived. macOS's player
+ * otherwise plays a moment of audio from before the jump (the "re-play" before a skip).
+ */
+let seekGate = 0;
+function gatedSeek(el: HTMLAudioElement, sec: number) {
+  const my = ++seekGate;
+  const gate = graphReady() && !el.paused;
+  if (gate) setElementGain(el, 0);
+  el.currentTime = sec;
+  if (!gate) return;
+  let done = false;
+  const open = () => {
+    if (done) return;
+    done = true;
+    el.removeEventListener("seeked", onSeeked);
+    if (my === seekGate) rampElementGain(el, 0, 1, 0.06);
+  };
+  // After "seeked", wait for the playhead to really move on (macOS still flushes old audio first).
+  const onSeeked = () => {
+    if (!IS_MAC) return open();
+    const from = el.currentTime;
+    const t0 = performance.now();
+    const check = () => {
+      if (done) return;
+      if (el.currentTime > from + 0.02 || el.paused || performance.now() - t0 > 250) open();
+      else requestAnimationFrame(check);
+    };
+    requestAnimationFrame(check);
+  };
+  el.addEventListener("seeked", onSeeked);
+  window.setTimeout(open, 1500);
+}
+
+/** Resolves when the player has finished moving to where it was asked to (or after `ms`). */
+export function whenSeeked(ms = 1000): Promise<void> {
+  const el = audio;
+  if (!el.seeking) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      el.removeEventListener("seeked", done);
+      resolve();
+    };
+    el.addEventListener("seeked", done);
+    window.setTimeout(done, ms);
+  });
+}
+
 export function seek(sec: number) {
   if (Number.isFinite(sec)) {
     endFade();
-    audio.currentTime = sec;
+    gatedSeek(audio, sec);
     lastTime = sec;
+    patch({ position: sec });
   }
 }
 
@@ -388,9 +525,16 @@ export function scrubTo(sec: number) {
   if (!Number.isFinite(sec)) return;
   const d = audio.duration || get().player.duration;
   const t = Math.min(Math.max(0, sec), Math.max(0, d - 0.05));
-  audio.currentTime = t;
+  gatedSeek(audio, t);
   lastTime = t;
   patch({ position: t });
+}
+
+/** While the record is spun by hand: only the shown position moves (the player catches up on release). */
+export function scrubShown(sec: number) {
+  if (!Number.isFinite(sec)) return;
+  lastTime = sec;
+  patch({ position: sec });
 }
 
 // ------------------------------------------------------------------
@@ -494,6 +638,9 @@ function maybeCrossfade() {
 export function initPlayer() {
   for (const el of els) {
     el.volume = get().settings.volume;
+    el.addEventListener("playing", () => {
+      if (el === audio) fadeStart?.();
+    });
     el.addEventListener("play", () => {
       if (el !== audio) return;
       resumeGraph();

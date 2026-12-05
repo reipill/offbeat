@@ -168,6 +168,8 @@ export function syncIdOf(p: Playlist): string {
 }
 
 const orNull = <T,>(v: T | undefined): T | null => (v === undefined ? null : v);
+/** Saved albums are sent as "pl:album|<album key>" records. */
+const ALBUM_PREFIX = "album|";
 const webOnly = (url: string | undefined) => (url && /^https?:\/\//.test(url) ? url : null);
 
 function stripSource(src: SourceTrack): SourceTrack {
@@ -206,6 +208,8 @@ function trackRecord(t: Track): Fields {
     lo: orNull(t.lyricsOffset),
     mt: t.match?.manual ? t.match : null,
     bpm: t.bpmManual && t.bpm ? t.bpm : null,
+    fv: orNull(t.fileVer),
+    rq: orNull(t.fileReq),
   };
 }
 
@@ -236,6 +240,11 @@ function project(lib: Library): { records: Records; skip: string[]; positions: M
   for (const f of lib.folders ?? []) {
     records[`fd:${f.id}`] = { del: false, name: f.name, parent: orNull(f.parentId), order: f.order };
   }
+  // Albums saved to Your Library. They travel as playlist records of kind "album", which older
+  // versions of Offbeat skip (they don't know the kind), so mixed versions keep syncing.
+  for (const a of lib.savedAlbums ?? []) {
+    records[`pl:${ALBUM_PREFIX}${a.key}`] = { del: false, kind: "album", name: a.name, artist: a.artist, cover: orNull(webOnly(a.cover) ? a.cover : undefined), at: a.savedAt };
+  }
   return { records, skip, positions };
 }
 
@@ -243,6 +252,14 @@ function project(lib: Library): { records: Records; skip: string[]; positions: M
 
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+/** Only the crop's own fields, with sane values (from another device). */
+const cleanCrop = (c: { x: number; y: number; zoom: number; flipX?: unknown; flipY?: unknown }) => ({
+  x: Math.min(100, Math.max(0, c.x)),
+  y: Math.min(100, Math.max(0, c.y)),
+  zoom: Math.min(4, Math.max(1, c.zoom)),
+  ...(c.flipX === true ? { flipX: true } : {}),
+  ...(c.flipY === true ? { flipY: true } : {}),
+});
 const isCrop = (v: unknown): v is { x: number; y: number; zoom: number } =>
   !!v && typeof v === "object" && ["x", "y", "zoom"].every((k) => typeof (v as any)[k] === "number");
 
@@ -307,9 +324,11 @@ async function applyRemote(recs: Records) {
     if (canonicalId(lib, id) !== id) continue;
     const cur = lib.tracks[id];
     if (!cur) {
-      lib.tracks[id] = { id, source: src, fallback: {}, overrides: ov, status: "pending", addedAt: new Date().toISOString(), fromDevice: true, rating: num(f.rt), lyricsOffset: num(f.lo) };
+      lib.tracks[id] = { id, source: src, fallback: {}, overrides: ov, status: "pending", addedAt: new Date().toISOString(), fromDevice: true, rating: num(f.rt), lyricsOffset: num(f.lo), fileVer: str(f.fv), fileReq: str(f.rq) };
     } else {
       const next: Track = { ...cur, source: { ...cur.source, ...src, coverUrl: src.coverUrl ?? cur.source.coverUrl }, overrides: ov, rating: num(f.rt), lyricsOffset: num(f.lo) };
+      if ("fv" in f) next.fileVer = str(f.fv);
+      if ("rq" in f) next.fileReq = str(f.rq);
       if (num(f.bpm)) Object.assign(next, { bpm: num(f.bpm), bpmManual: true });
       if (f.mt && typeof f.mt === "object" && typeof (f.mt as any).videoId === "string") next.match = f.mt as Track["match"];
       if (JSON.stringify(cur.overrides) !== JSON.stringify(ov) && cur.filePath) retag.push(id);
@@ -331,8 +350,19 @@ async function applyRemote(recs: Records) {
     else lib.folders!.push(folder);
   }
 
+  // Saved albums (see project()).
+  for (const key of keys.filter((k) => k.startsWith(`pl:${ALBUM_PREFIX}`))) {
+    const albumKey = key.slice(3 + ALBUM_PREFIX.length);
+    const f = recs[key];
+    const saved = (lib.savedAlbums ?? []).filter((a) => a.key !== albumKey);
+    if (f.del !== true && str(f.kind) === "album") {
+      saved.push({ key: albumKey, name: str(f.name) ?? "Album", artist: str(f.artist) ?? "", cover: picture(f.cover), savedAt: str(f.at) ?? new Date().toISOString() });
+    }
+    lib.savedAlbums = saved;
+  }
+
   // Playlists.
-  for (const key of keys.filter((k) => k.startsWith("pl:"))) {
+  for (const key of keys.filter((k) => k.startsWith("pl:") && !k.startsWith(`pl:${ALBUM_PREFIX}`))) {
     const sid = key.slice(3);
     const f = recs[key];
     const existing = bySid.get(sid);
@@ -365,11 +395,11 @@ async function applyRemote(recs: Records) {
       if (cover) p.coverUrl = cover;
       else if (f.cover === null) p.coverUrl = undefined;
     }
-    p.coverCrop = isCrop(f.coverCrop) ? f.coverCrop : undefined;
+    p.coverCrop = isCrop(f.coverCrop) ? cleanCrop(f.coverCrop) : undefined;
     const banner = picture(f.banner);
     if (banner) p.banner = banner;
     else if (f.banner === null) p.banner = undefined;
-    p.bannerCrop = isCrop(f.bannerCrop) ? f.bannerCrop : undefined;
+    p.bannerCrop = isCrop(f.bannerCrop) ? cleanCrop(f.bannerCrop) : undefined;
     p.color = str(f.color);
     p.folderId = str(f.folder);
     p.order = num(f.order);
@@ -438,6 +468,125 @@ async function applyRemote(recs: Records) {
     const { handleOrphans } = await import("./actions");
     await handleOrphans(removedTracks, "They were removed on another of your devices");
   }
+  sendRequestedFiles();
+  askAboutUpdatedFiles();
+}
+
+// ------------------------------------------------------------------ updated audio files
+//
+// When a device replaces a song's audio file (a re-download or a different match), the song's
+// shared file version changes. Your other devices that have the old file are asked whether to
+// request the new one; the device with it then sends it over the local network (like "Send songs
+// to device"), and it replaces the old file.
+
+/** A new file version made on this device (only while it syncs with other devices). */
+export function newFileVersion(): string | undefined {
+  const me = get().sync?.inGroup ? get().sync?.me : undefined;
+  return me ? `${me}:${Date.now()}` : undefined;
+}
+
+const versionDevice = (v: string) => v.slice(0, v.lastIndexOf(":"));
+const deviceName = (id: string) => get().sync?.members.find((m) => m.id === id)?.name ?? "another device";
+
+/** Songs here whose file is older than the version another device has. */
+function outdatedFiles(): Track[] {
+  const me = get().sync?.me;
+  if (!me) return [];
+  return Object.values(get().library.tracks).filter((t) => {
+    const v = t.fileVer;
+    if (!v || !t.filePath || t.status !== "downloaded") return false;
+    if (v === t.fileVerHere || v === t.fileVerSkipped || versionDevice(v) === me) return false;
+    return !t.fileReq?.startsWith(`${me}>`) || !t.fileReq.endsWith(`@${v}`);
+  });
+}
+
+let asking = false;
+async function askAboutUpdatedFiles() {
+  if (asking || !inGroup) return;
+  const old = outdatedFiles();
+  if (!old.length) return;
+  asking = true;
+  try {
+    // One question per device that has new files.
+    const byDevice = new Map<string, Track[]>();
+    for (const t of old) {
+      const d = versionDevice(t.fileVer!);
+      byDevice.set(d, [...(byDevice.get(d) ?? []), t]);
+    }
+    const me = get().sync!.me;
+    for (const [dev, tracks] of byDevice) {
+      // Only asked while that device is on this network (asked again when it shows up here).
+      if (!get().sync?.members.find((m) => m.id === dev)?.nearby) continue;
+      const name = deviceName(dev);
+      const titles = tracks.slice(0, 3).map((t) => `"${effectiveMeta(t).title}"`).join(", ");
+      const more = tracks.length > 3 ? ` and ${tracks.length - 3} more` : "";
+      const choice = await ask({
+        title: tracks.length === 1 ? `New audio for a song on ${name}` : `New audio for ${tracks.length} songs on ${name}`,
+        body: `${name} replaced the audio file of ${titles}${more}. Would you like to request an audio-file update for ${tracks.length === 1 ? "this song" : "these songs"}? ${tracks.length === 1 ? "It comes" : "They come"} over your local network and replace${tracks.length === 1 ? "s" : ""} the file${tracks.length === 1 ? "" : "s"} here.`,
+        buttons: [
+          { label: "Not now", value: "cancel", variant: "plain" },
+          { label: "Request update", value: "ok", variant: "primary" },
+        ],
+      });
+      const ids = new Set(tracks.map((t) => t.id));
+      mutateLibrary((lib) => {
+        const next = { ...lib.tracks };
+        for (const id of ids) {
+          const t = next[id];
+          if (!t?.fileVer) continue;
+          next[id] = choice === "ok" ? { ...t, fileReq: `${me}>${dev}@${t.fileVer}` } : { ...t, fileVerSkipped: t.fileVer };
+        }
+        return { ...lib, tracks: next };
+      });
+      if (choice === "ok") toast(`Asked ${name} for ${tracks.length === 1 ? "the new file" : `${tracks.length} new files`}.`);
+    }
+  } finally {
+    asking = false;
+  }
+}
+
+/** Requests already answered by this device (so each is sent once). */
+const HANDLED_KEY = "offbeat-file-requests-sent";
+function handledRequests(): Set<string> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(HANDLED_KEY) ?? "[]"));
+  } catch {
+    return new Set();
+  }
+}
+
+/** Sends new files other devices asked this one for (when they're on the same network). */
+let sending = false;
+async function sendRequestedFiles() {
+  const s = get().sync;
+  if (sending || !inGroup || !s?.me) return;
+  const handled = handledRequests();
+  const byAsker = new Map<string, Track[]>();
+  for (const t of Object.values(get().library.tracks)) {
+    const m = t.fileReq?.match(/^(.+)>(.+)@(.+)$/);
+    if (!m || m[2] !== s.me || handled.has(t.fileReq!)) continue;
+    // Only the version this device has (a newer one would be asked for again).
+    if (!t.filePath || t.status !== "downloaded" || t.fileVerHere !== m[3]) continue;
+    byAsker.set(m[1], [...(byAsker.get(m[1]) ?? []), t]);
+  }
+  if (!byAsker.size) return;
+  sending = true;
+  try {
+    for (const [asker, tracks] of byAsker) {
+      if (!s.members.find((m) => m.id === asker)?.nearby) continue; // tried again when it's on this network
+      await sendSongs(asker, tracks.map((t) => t.id));
+      tracks.forEach((t) => handled.add(t.fileReq!));
+    }
+    localStorage.setItem(HANDLED_KEY, JSON.stringify([...handled].slice(-2000)));
+  } finally {
+    sending = false;
+  }
+}
+
+/** This device asked for a new version of this song's file. */
+function requestedHere(t: Track | undefined): boolean {
+  const me = get().sync?.me;
+  return !!(t && me && t.fileVer && t.fileReq?.startsWith(`${me}>`) && t.fileReq.endsWith(`@${t.fileVer}`));
 }
 
 /** Merges songs the library has under two ids (only while syncing between devices). */
@@ -595,7 +744,7 @@ function localMatch(s: OfferSong): Track | undefined {
 function songsToReceive(songs: OfferSong[]): OfferSong[] {
   return songs.filter((s) => {
     const m = localMatch(s);
-    return !(m?.filePath && m.status === "downloaded");
+    return !(m?.filePath && m.status === "downloaded") || requestedHere(m);
   });
 }
 
@@ -613,6 +762,11 @@ async function onOffer(o: { offer: number; from: string; songs: OfferSong[]; tot
   if (!musicDir) {
     await invoke("devsync_answer_offer", { offer: o.offer, ids: null, musicDir: null }).catch(() => {});
     toast(`${o.from} tried to send songs. Pick a music folder in Settings first.`, "error");
+    return;
+  }
+  // Files this device asked for (updated audio) come in without asking again.
+  if (want.every((s) => requestedHere(localMatch(s)))) {
+    await invoke("devsync_answer_offer", { offer: o.offer, ids: want.map((s) => s.id), musicDir }).catch((e) => toast(String(e), "error"));
     return;
   }
   const bytes = want.reduce((a, s) => a + s.size, 0);
@@ -635,10 +789,25 @@ function onFileReceived(r: { id: string; path: string; song: OfferSong }) {
   // The song as this library knows it (it may have a different id here).
   const match = localMatch(r.song);
   if (match) r = { ...r, id: match.id };
+  // An updated file replaces the old one.
+  const before = get().library.tracks[r.id];
+  if (before?.filePath && before.filePath !== r.path) {
+    import("./api").then(({ api }) => api.deleteTrackFile(before.filePath!, get().settings.musicDir).catch(() => {}));
+    import("./audiofile").then((a) => a.dropFile(before.filePath!));
+  }
   mutateLibrary((lib) => {
     const cur = lib.tracks[r.id];
     const track: Track = cur
-      ? { ...cur, filePath: r.path, status: "downloaded", error: undefined, fromDevice: false }
+      ? {
+          ...cur,
+          filePath: r.path,
+          status: "downloaded",
+          error: undefined,
+          fromDevice: false,
+          // The file that came is the current version (and a request for it is done).
+          fileVerHere: cur.fileVer,
+          fileReq: requestedHere(cur) ? undefined : cur.fileReq,
+        }
       : {
           id: r.id,
           source: {
@@ -682,8 +851,15 @@ export async function initDevsync() {
   started = true;
   await listen<SyncStatus>("devsync://status", (e) => {
     const was = inGroup;
+    const nearBefore = get().sync?.members.filter((m) => m.nearby).length ?? 0;
     inGroup = e.payload.inGroup;
     set({ sync: e.payload });
+    // A device that asked for new files came onto this network: send them now.
+    // A device came onto this network: send new files it asked for, and ask about ones it has.
+    if (e.payload.members.filter((m) => m.nearby).length > nearBefore) {
+      sendRequestedFiles();
+      askAboutUpdatedFiles();
+    }
     if (inGroup && !was) {
       lastLibrary = null;
       scheduleProjection();

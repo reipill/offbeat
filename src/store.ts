@@ -38,6 +38,7 @@ export type Dialog =
   | { kind: "match"; trackId: string }
   | { kind: "editPlaylist"; playlistId: string }
   | { kind: "exportPlaylist"; playlistId: string }
+  | { kind: "exportAlbum"; albumKey: string }
   | { kind: "recapReady"; year: number }
   | { kind: "pairDevice" }
   | { kind: "multiEdit"; trackIds: string[] };
@@ -94,6 +95,8 @@ export interface AppState {
   remoteStats: Record<string, YearStats>;
   /** Song transfers between devices in progress. */
   transfers: Record<string, Transfer>;
+  /** "Update metadata" running in the background (shown with the transfers). */
+  metaJob: MetaJob | null;
   /** Another device asked to pair with this one. */
   pairRequest: { request: number; name: string } | null;
   update: {
@@ -166,6 +169,8 @@ export const defaultSettings: Settings = {
   tutorialDone: false,
   coverTheme: false,
   leatherTexture: true,
+  flattenFolders: false,
+  uiScale: 1,
 };
 
 export const useStore = create<AppState>(() => ({
@@ -197,8 +202,17 @@ export const useStore = create<AppState>(() => ({
   sync: null,
   remoteStats: {},
   transfers: {},
+  metaJob: null,
   pairRequest: null,
 }));
+
+export interface MetaJob {
+  /** lookup: genres and styles online; files: writing details; tempos: measuring again; done. */
+  stage: "lookup" | "files" | "tempos" | "done";
+  done: number;
+  total: number;
+  failed: number;
+}
 
 /** A song from the library, or a streamable one (Discover Weekly). */
 export function getTrack(id: string | undefined): Track | undefined {

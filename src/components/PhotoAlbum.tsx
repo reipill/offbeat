@@ -304,7 +304,9 @@ function Album({ playlistId, closing }: { playlistId: string; closing: boolean }
       const frac = beat - Math.floor(beat);
       const onBeat = live && get().library.tracks[get().player.queue[get().player.index]]?.bpm ? Math.exp(-frac * 7) * 0.55 : 0;
       const e = Math.min(1, Math.max(env, onBeat));
-      if (bounce.current) {
+      // Held: the stack stays still. Moving its parent every frame while the photo is tilted in 3D
+      // makes macOS redraw the tilted layer each frame, which showed as ghosting and flicker.
+      if (bounce.current && !held.current) {
         const t = performance.now() / 1000;
         const shake = e * 1.4;
         bounce.current.style.transform = `translateY(${-e * 10}px) scale(${1 + e * 0.035}) rotate(${Math.sin(t * 31) * shake}deg) translateX(${Math.sin(t * 23) * shake * 2}px)`;
@@ -360,14 +362,24 @@ function Album({ playlistId, closing }: { playlistId: string; closing: boolean }
   // Dragging tilts the front photo in 3D; letting go springs it back and restarts the beat
   // count. Done straight on the element (no re-render per mouse move).
   const frontInner = () => stage.current?.querySelector<HTMLElement>('.pa-card[data-slot="0"] .pa-card-inner') ?? null;
+  // At most one tilt per frame (mouse moves can come faster than the screen draws).
+  const tiltRaf = useRef(0);
+  const tiltWant = useRef<{ x: number; y: number; isHeld: boolean } | null>(null);
   const applyTilt = (x: number, y: number, isHeld: boolean) => {
-    const el = frontInner();
-    if (!el) return;
-    el.classList.toggle("held", isHeld);
-    el.style.transform = `rotateX(${x}deg) rotateY(${y}deg)`;
-    el.style.setProperty("--gx", `${50 + y * 1.2}%`);
-    el.style.setProperty("--gy", `${30 - x * 1.2}%`);
+    tiltWant.current = { x, y, isHeld };
+    if (tiltRaf.current) return;
+    tiltRaf.current = requestAnimationFrame(() => {
+      tiltRaf.current = 0;
+      const w = tiltWant.current;
+      const el = frontInner();
+      if (!w || !el) return;
+      el.classList.toggle("held", w.isHeld);
+      el.style.transform = `rotateX(${w.x.toFixed(2)}deg) rotateY(${w.y.toFixed(2)}deg)`;
+      el.style.setProperty("--gx", `${(50 + w.y * 1.2).toFixed(1)}%`);
+      el.style.setProperty("--gy", `${(30 - w.x * 1.2).toFixed(1)}%`);
+    });
   };
+  useEffect(() => () => cancelAnimationFrame(tiltRaf.current), []);
   const onDown = (e: React.PointerEvent) => {
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
     drag.current = { x: e.clientX, y: e.clientY, moved: false };

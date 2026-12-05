@@ -1,11 +1,13 @@
 // Device sync UI: the Devices settings page, pairing dialogs, and song transfer progress.
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { devsync, refreshStatus, sendSongs, sendableSongs, sendableTracks, type SyncStatus } from "../devsync";
 import { Icon } from "../icons";
-import { timeAgo } from "../meta";
+import { plural, timeAgo } from "../meta";
+import { cancelMetadataUpdate } from "../downloads";
 import { ask, get, set, toast, useStore, type MenuItem } from "../store";
 import type { Playlist } from "../types";
 import { Modal, Toggle } from "./common";
+import { buildPlan, iphone, iphonePlaylists, iphoneSettings, setIphone, type IphoneProgress, type IphoneResult } from "../iphone";
 
 function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -49,10 +51,13 @@ export function DevicesSettings() {
   }, [s?.config.deviceName, s?.config.monthlyCapMb]);
   if (!s) {
     return (
-      <section className="settings-section">
-        <h2>Devices</h2>
-        <p className="settings-note">Device sync isn't available.</p>
-      </section>
+      <>
+        <section className="settings-section">
+          <h2>Devices</h2>
+          <p className="settings-note">Device sync isn't available.</p>
+        </section>
+        <IphoneSection />
+      </>
     );
   }
   const setCfg = (patch: Parameters<typeof devsync.setConfig>[0]) => devsync.setConfig(patch).catch((e) => toast(String(e), "error"));
@@ -138,6 +143,8 @@ export function DevicesSettings() {
         )}
       </section>
 
+      <IphoneSection />
+
       <section className="settings-section">
         <h2>Sync and data use</h2>
         <p className="settings-note">
@@ -174,7 +181,10 @@ export function DevicesSettings() {
         <div className="settings-row">
           <div className="settings-label">
             <span>Used this month</span>
-            <small>Counted by Offbeat for syncs and song transfers{s.metered ? " · this connection is metered" : ""}.</small>
+            <small>
+              Device sync and song transfers between your computers{s.metered ? " · this connection is metered" : ""}. Spotify syncing and
+              downloads aren't counted here.
+            </small>
           </div>
           <div className="settings-control usage-numbers">
             <span>Internet: {fmtBytes(s.usage.internetBytes)}</span>
@@ -419,12 +429,51 @@ export function sendTracksMenuItem(ids: string[]): MenuItem | null {
   };
 }
 
+/** "Update metadata" progress (Settings, or right-click songs), in the transfer panel. */
+function MetaJobCard() {
+  const job = useStore((s) => s.metaJob);
+  if (!job) return null;
+  const pct = job.stage === "done" ? 100 : job.total ? Math.min(100, (job.done / job.total) * 100) : 0;
+  const title =
+    job.stage === "lookup"
+      ? "Looking up genres and styles"
+      : job.stage === "files"
+        ? "Updating song metadata"
+        : job.stage === "tempos"
+          ? "Measuring tempos"
+          : "Metadata updated";
+  const detail =
+    job.stage === "lookup"
+      ? job.total ? `${job.done} of ${plural(job.total, "artist")}` : "Getting ready…"
+      : job.stage === "done"
+        ? job.failed ? `${job.failed} files couldn't be written` : "All done"
+        : `${job.done} of ${plural(job.total, "song")}${job.failed ? ` · ${job.failed} failed` : ""}`;
+  return (
+    <div className={`transfer ${job.stage === "done" ? "done" : "sending"}`}>
+      <div className="transfer-head">
+        <strong>{title}</strong>
+        {job.stage !== "done" && (
+          <button className="link-btn" onClick={() => cancelMetadataUpdate()}>
+            Cancel
+          </button>
+        )}
+      </div>
+      <div className="transfer-bar">
+        <i style={{ width: `${pct}%` }} />
+      </div>
+      <small>{detail}</small>
+    </div>
+  );
+}
+
 export function TransferPanel() {
   const transfers = useStore((s) => s.transfers);
+  const job = useStore((s) => s.metaJob);
   const list = Object.values(transfers);
-  if (!list.length) return null;
+  if (!list.length && !job) return null;
   return (
     <div className="transfer-panel">
+      <MetaJobCard />
       {list.map((t) => {
         const pct = t.totalBytes ? Math.min(100, (t.doneBytes / t.totalBytes) * 100) : 0;
         const title =
@@ -456,5 +505,242 @@ export function TransferPanel() {
         );
       })}
     </div>
+  );
+}
+
+// ------------------------------------------------------------------ iPhone (foobar2000 mobile)
+
+function fmtSize(b: number) {
+  return fmtBytes(b);
+}
+
+/** iPhone section on the Devices page: foobar2000 mobile over its FTP server. */
+function IphoneSection() {
+  const saved = useStore((st) => st.settings.iphone);
+  const library = useStore((st) => st.library);
+  const cfg = { ...iphoneSettings(), ...(saved ?? {}) };
+  const [address, setAddress] = useState(cfg.address);
+  const [user, setUser] = useState(cfg.user);
+  const [password, setPassword] = useState(cfg.password);
+  const [help, setHelp] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [progress, setProgress] = useState<IphoneProgress | null>(null);
+  const [result, setResult] = useState<IphoneResult | null>(null);
+  const [busy, setBusy] = useState<"test" | "sync" | null>(null);
+
+  useEffect(() => {
+    const un = iphone.onProgress(setProgress);
+    return () => {
+      un.then((f) => f());
+    };
+  }, []);
+
+  // What would go over now (songs that are downloaded, in the ticked playlists).
+  const plan = useMemo(() => buildPlan(), [library, saved?.exclude]);
+  const lists = iphonePlaylists();
+  const total = library.playlists.length;
+
+  const test = async () => {
+    setBusy("test");
+    try {
+      await iphone.test();
+      toast("Connected to foobar2000 on the iPhone");
+    } catch (e) {
+      toast(String(e), "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const sync = async () => {
+    setBusy("sync");
+    setResult(null);
+    setProgress({ stage: "connecting", done: 0, total: 0, bytes: 0, totalBytes: 0, current: "" });
+    try {
+      const r = await iphone.sync(buildPlan());
+      setResult(r);
+      setIphone({ lastSync: new Date().toISOString() });
+      if (r.failed.length) toast(`${plural(r.failed.length, "file")} couldn't be sent. ${r.failed[0]}`, "error");
+    } catch (e) {
+      if (String(e) !== "cancelled") toast(String(e), "error");
+    } finally {
+      setBusy(null);
+      setProgress(null);
+    }
+  };
+
+  const pct = progress && progress.totalBytes ? Math.round((progress.bytes / progress.totalBytes) * 100) : 0;
+  const stageText = (p: IphoneProgress) =>
+    p.stage === "connecting"
+      ? "Connecting to the iPhone…"
+      : p.stage === "checking"
+        ? "Checking what's already on the iPhone…"
+        : p.stage === "sending"
+          ? `Sending ${p.done + 1} of ${p.total}: ${p.current} (${fmtSize(p.bytes)} of ${fmtSize(p.totalBytes)})`
+          : p.stage === "playlists"
+            ? "Sending playlists…"
+            : p.stage === "cleaning"
+              ? "Removing what's no longer in your playlists…"
+              : "Done";
+
+  return (
+    <section className="settings-section">
+      <h2>iPhone</h2>
+      <p className="settings-note">
+        Send your playlists and downloaded songs to <strong>foobar2000</strong> on an iPhone or iPad, over your Wi-Fi. Only
+        what's new or changed is sent. Playlists keep their song order and Offbeat's folders; the order of playlists on
+        foobar2000's home screen is up to foobar2000.
+      </p>
+      <div className="settings-actions">
+        <button className="btn outline small" onClick={() => setHelp(true)}>
+          How to connect an iPhone to Offbeat
+        </button>
+      </div>
+      <Row label="iPhone address" hint="Shown on foobar2000's FTP server page while it's running.">
+        <input
+          className="text-input"
+          placeholder="192.168.1.20:2121"
+          value={address}
+          onChange={(e) => setAddress(e.target.value)}
+          onBlur={() => address.trim() !== cfg.address && setIphone({ address: address.trim() })}
+        />
+      </Row>
+      <Row label="User name and password" hint="Only if you set them in foobar2000. Leave empty otherwise.">
+        <div className="iphone-login">
+          <input className="text-input narrow" placeholder="anonymous" value={user} onChange={(e) => setUser(e.target.value)} onBlur={() => user !== cfg.user && setIphone({ user })} />
+          <input
+            className="text-input narrow"
+            type="password"
+            placeholder="Password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            onBlur={() => password !== cfg.password && setIphone({ password })}
+          />
+        </div>
+      </Row>
+      <Row label="Playlists to send" hint={`${plural(plan.songs, "downloaded song")} in ${lists.length === total ? "all playlists" : plural(lists.length, "playlist")}.`}>
+        <button className="btn outline small" onClick={() => setPicking(true)}>
+          {lists.length === total ? `All ${total}` : `${lists.length} of ${total}`} · Choose
+        </button>
+      </Row>
+      {progress && (
+        <div className="transfer iphone-progress">
+          <small>{stageText(progress)}</small>
+          <div className="transfer-bar">
+            <i style={{ width: `${progress.stage === "sending" ? pct : progress.stage === "connecting" || progress.stage === "checking" ? 0 : 100}%` }} />
+          </div>
+        </div>
+      )}
+      <div className="settings-actions">
+        <button className="btn primary small" disabled={!cfg.address || !!busy} onClick={sync}>
+          {busy === "sync" ? <Icon name="spinner" size={14} /> : <Icon name="sync" size={14} />} Send to iPhone
+        </button>
+        {busy === "sync" ? (
+          <button className="btn outline small" onClick={() => iphone.cancel()}>
+            Stop
+          </button>
+        ) : (
+          <button className="btn outline small" disabled={!cfg.address || !!busy} onClick={test}>
+            {busy === "test" && <Icon name="spinner" size={14} />} Test connection
+          </button>
+        )}
+      </div>
+      {result && (
+        <p className="settings-note inline">
+          Sent {plural(result.sent, "song")} ({fmtSize(result.bytes)}), {result.skipped} already there, {plural(result.playlists, "playlist")}
+          {result.removed ? `, removed ${plural(result.removed, "old file")}` : ""}.
+        </p>
+      )}
+      {!result && cfg.lastSync && !busy && <p className="settings-note inline">Last sent {timeAgo(cfg.lastSync)}.</p>}
+      {help && <IphoneHelp onClose={() => setHelp(false)} />}
+      {picking && <IphonePicker onClose={() => setPicking(false)} />}
+    </section>
+  );
+}
+
+function IphoneHelp({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal title="How to connect an iPhone to Offbeat" onClose={onClose} width={580} footer={<button className="btn primary" onClick={onClose}>Got it</button>}>
+      <div className="iphone-help">
+        <p>
+          Offbeat sends your music to <strong>foobar2000</strong>, a free music player for iPhone and iPad. Your iPhone and this
+          computer need to be on the same Wi-Fi.
+        </p>
+        <ol>
+          <li>
+            Install <strong>foobar2000</strong> from the App Store (by Resolute) and open it.
+          </li>
+          <li>
+            In foobar2000, open <strong>Settings → FTP Server</strong> (on some versions it's under <strong>Tools</strong>).
+          </li>
+          <li>
+            Turn on <strong>Allow write access</strong>, then turn on the server.
+          </li>
+          <li>
+            foobar2000 shows an address like <code>ftp://192.168.1.20:2121</code>. Type it in <strong>iPhone address</strong> here
+            (the <code>ftp://</code> part is optional).
+          </li>
+          <li>
+            Press <strong>Send to iPhone</strong>. Keep foobar2000 open on that page, with the screen on, until it's done: the server
+            stops when you leave the page or the phone locks.
+          </li>
+        </ol>
+        <p className="settings-note">
+          Your songs go into an <strong>Offbeat</strong> folder inside foobar2000's music folder: songs in <em>Songs</em>, and one
+          playlist file per playlist in <em>Playlists</em>, arranged in your Offbeat folders. Open them from foobar2000's
+          <strong> Browse</strong> tab. Each song is sent once, however many playlists it's in. Next time, only new songs and
+          songs whose file changed are sent. The Offbeat folder on the phone is kept matching what you send: songs no
+          longer in any sent playlist are removed (nothing outside that folder is touched).
+        </p>
+        <p className="settings-note">
+          If a playlist doesn't show up as a playlist in foobar2000, you can still open its file from the Playlists folder,
+          and your songs are always in the library.
+        </p>
+      </div>
+    </Modal>
+  );
+}
+
+function IphonePicker({ onClose }: { onClose: () => void }) {
+  const playlists = useStore((st) => st.library.playlists);
+  const exclude = new Set(useStore((st) => st.settings.iphone?.exclude) ?? []);
+  const toggle = (id: string, on: boolean) => {
+    const next = new Set(exclude);
+    if (on) next.delete(id);
+    else next.add(id);
+    setIphone({ exclude: [...next] });
+  };
+  const all = (on: boolean) => setIphone({ exclude: on ? [] : playlists.map((p) => p.id) });
+  return (
+    <Modal
+      title="Playlists to send to the iPhone"
+      onClose={onClose}
+      width={520}
+      footer={
+        <>
+          <button className="btn plain" onClick={() => all(false)}>
+            None
+          </button>
+          <button className="btn plain" onClick={() => all(true)}>
+            All
+          </button>
+          <button className="btn primary" onClick={onClose}>
+            Done
+          </button>
+        </>
+      }
+    >
+      <div className="iphone-pick">
+        {playlists.map((p: Playlist) => (
+          <label key={p.id} className="iphone-pick-row">
+            <span>
+              {p.name}
+              <small>{plural(p.entries.length, "song")}</small>
+            </span>
+            <Toggle checked={!exclude.has(p.id)} onChange={(v) => toggle(p.id, v)} label={`Send ${p.name}`} />
+          </label>
+        ))}
+      </div>
+    </Modal>
   );
 }

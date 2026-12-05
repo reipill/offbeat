@@ -89,7 +89,8 @@ pub async fn image_color(src: String) -> Result<String, String> {
 
 // ------------------------------------------------------------------ raw bytes
 
-const AUDIO_EXT: &[&str] = &["mp3", "m4a", "aac", "flac", "ogg", "opus", "wav", "wma", "aiff", "aif", "webm"];
+/// Audio file types Offbeat reads and sends.
+pub const AUDIO_EXT: &[&str] = &["mp3", "m4a", "aac", "flac", "ogg", "opus", "wav", "wma", "aiff", "aif", "webm"];
 
 /// Reads an audio file for in-app analysis (tempo, loudness). Binary response, no JSON.
 #[tauri::command]

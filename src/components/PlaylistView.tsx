@@ -10,6 +10,7 @@ import { Cover, CroppedImage, IconButton, usePlaylistColor } from "./common";
 import type { Crop } from "../types";
 import { playlistMenuItems } from "./Sidebar";
 import { TrackTable, type Row } from "./TrackTable";
+import { textMatches } from "../fuzzy";
 import { openPhotoAlbum } from "./PhotoAlbum";
 
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
@@ -17,7 +18,8 @@ const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: tr
 function matches(r: Row, q: string) {
   if (!q) return true;
   const m = effectiveMeta(r.track);
-  return [m.title, m.album, ...m.artists].join(" ").toLowerCase().includes(q.toLowerCase());
+  const text = [m.title, m.album, ...m.artists].join(" ");
+  return text.toLowerCase().includes(q.toLowerCase()) || textMatches(text, q);
 }
 
 export function Header({
@@ -272,6 +274,47 @@ export function AllSongsView() {
         <ActionBar rows={rows} contextId="all" />
         <Filter value={q} onChange={setQ} />
         <TrackTable rows={shown} contextId="all" />
+      </div>
+    </div>
+  );
+}
+
+/** The last songs played (newest first), from any playlist, album or search. */
+export function RecentView() {
+  const played = useStore((s) => s.stats.played);
+  const tracks = useStore((s) => s.library.tracks);
+  const [q, setQ] = useState("");
+  const rows: Row[] = useMemo(
+    () => (played ?? []).map((p) => tracks[p.id]).filter((t): t is NonNullable<typeof t> => !!t).map((track) => ({ track })),
+    [played, tracks],
+  );
+  const shown = useMemo(() => (q ? rows.filter((r) => matches(r, q)) : rows), [rows, q]);
+  return (
+    <div className="view" style={{ ["--header" as any]: "#4a3a6b" }}>
+      <Header
+        kind="Library"
+        title="Recently played"
+        color="#4a3a6b"
+        cover={
+          <div className="cover cover-recent header-cover">
+            <Icon name="clock" size={72} />
+          </div>
+        }
+        subtitle={<span>The last {plural(rows.length, "song")} you played</span>}
+      />
+      <div className="view-body">
+        {rows.length ? (
+          <>
+            <ActionBar rows={rows} contextId="recent" />
+            <Filter value={q} onChange={setQ} />
+            <TrackTable rows={shown} contextId="recent" />
+          </>
+        ) : (
+          <div className="home-empty small">
+            <Icon name="clock" size={40} />
+            <p>Songs you play show up here.</p>
+          </div>
+        )}
       </div>
     </div>
   );

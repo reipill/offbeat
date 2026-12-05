@@ -1,8 +1,10 @@
+mod analyze;
 mod devsync;
 mod discord;
 mod downloader;
 mod extra;
 mod importer;
+mod iphone;
 mod net;
 mod share;
 mod spotify;
@@ -94,6 +96,10 @@ pub fn run() {
             devsync::devsync_answer_offer,
             devsync::devsync_nearby_members,
             devsync::devsync_prune_pictures,
+            analyze::analyze_audio,
+            iphone::iphone_test,
+            iphone::iphone_sync,
+            iphone::iphone_cancel,
         ])
         .build(tauri::generate_context!())
         .expect("error while running Offbeat")

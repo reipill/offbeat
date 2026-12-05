@@ -32,6 +32,10 @@ export interface Meta {
   trackNumber: number | null;
   year: string;
   coverUrl: string;
+  /** Genre written into the file (foobar2000 and other players sort by it). Empty: the artist's genre. */
+  genre?: string;
+  /** Style (a narrower genre; foobar2000 has a "Style" view). Empty: the artist's style. */
+  style?: string;
 }
 
 export type TrackStatus =
@@ -81,6 +85,15 @@ export interface Track {
   loudness?: number;
   /** Came from another of your devices: never downloaded automatically, only on click. */
   fromDevice?: boolean;
+  /** Which version of the audio file is current (shared between your devices): "<device>:<time>",
+   *  set by the device that replaced the file. */
+  fileVer?: string;
+  /** The version of the file this device has (not synced). */
+  fileVerHere?: string;
+  /** A newer version this device was asked about and said "not now" to (not synced). */
+  fileVerSkipped?: string;
+  /** This device asked another for the new file: "<asker>><source>@<version>" (synced). */
+  fileReq?: string;
 }
 
 export interface PlaylistEntry {
@@ -132,6 +145,10 @@ export interface Crop {
   x: number;
   y: number;
   zoom: number;
+  /** Mirrored left to right. */
+  flipX?: boolean;
+  /** Flipped upside down. */
+  flipY?: boolean;
 }
 
 export interface Folder {
@@ -219,6 +236,23 @@ export interface Settings {
   coverTheme: boolean;
   /** Leather binding texture on the background. */
   leatherTexture: boolean;
+  /** Library and folder grids: show every playlist inside (at any depth) instead of the folders. */
+  flattenFolders: boolean;
+  /** Display size (zoom), 0.5 to 2. Ctrl +, Ctrl - and Ctrl 0 change it too. */
+  uiScale: number;
+  /** Sending to foobar2000 mobile on an iPhone. */
+  iphone?: IphoneSettings;
+}
+
+export interface IphoneSettings {
+  /** What foobar2000's FTP server page shows, like "192.168.1.20:2121". */
+  address: string;
+  /** Blank = foobar2000's default ("anonymous", no password). */
+  user: string;
+  password: string;
+  /** Playlists left off the phone (everything else goes). */
+  exclude: string[];
+  lastSync?: string;
 }
 
 export interface Theme {
@@ -277,6 +311,8 @@ export interface FetchedPlaylist {
 export type View =
   | { kind: "home" }
   | { kind: "all" }
+  | { kind: "recent" }
+  | { kind: "artist"; name: string }
   | { kind: "playlist"; id: string }
   | { kind: "album"; key: string }
   | { kind: "library" }
@@ -294,6 +330,8 @@ export interface TrackSnapshot {
   album: string;
   albumArtist: string;
   cover?: string;
+  /** The song's own genre, if it has one (else the artist's is used). */
+  genre?: string;
 }
 
 export interface YearStats {
@@ -323,6 +361,8 @@ export interface Stats {
   version: 1;
   years: Record<string, YearStats>;
   recent: RecentItem[];
+  /** The last songs played, newest first (each song once). */
+  played?: { id: string; at: string }[];
 }
 
 export interface RecapEntry {

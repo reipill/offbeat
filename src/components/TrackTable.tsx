@@ -1,3 +1,4 @@
+import { ArtistLinks, goToArtist } from "./ArtistView";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
@@ -21,7 +22,7 @@ import { Icon } from "../icons";
 import { effectiveMeta, formatDuration, isSynced, trackDuration } from "../meta";
 import { addToQueue, currentTrackId, playList, toggle } from "../player";
 import { get, navigate, openMenu, set, toast, useStore, type MenuItem } from "../store";
-import { albumKeyOf } from "../albums";
+import { albumKeyOf, libraryAlbums } from "../albums";
 import type { Playlist, PlaylistEntry, Track } from "../types";
 import { Cover, IconButton } from "./common";
 import { sendTracksMenuItem } from "./Devices";
@@ -114,6 +115,15 @@ export function buildMenu(ids: string[], playlist: Playlist | undefined, context
     items.push({ label: `Edit details of ${ids.length} songs`, icon: "pencil", onClick: () => set({ dialog: { kind: "multiEdit", trackIds: ids } }) });
   }
   if (single) {
+    // Go to the song's artist (a choice when it has several) and album.
+    const sm = effectiveMeta(single);
+    const artists = [...new Set(sm.artists.filter(Boolean))];
+    if (artists.length === 1) items.push({ label: "Go to artist", icon: "user", onClick: () => goToArtist(artists[0]) });
+    else if (artists.length > 1) items.push({ label: "Go to artist", icon: "user", submenu: artists.map((a) => ({ label: a, onClick: () => goToArtist(a) })) });
+    const albumKey = albumKeyOf(single);
+    if (albumKey && libraryAlbums(library).has(albumKey)) {
+      items.push({ label: "Go to album", icon: "vinyl", onClick: () => navigate({ kind: "album", key: albumKey }) });
+    }
     items.push({ label: "Edit details", icon: "pencil", onClick: () => set({ dialog: { kind: "edit", trackId: single.id } }) });
     if (single.source.origin !== "local") {
       items.push({ label: "Find a different match", icon: "wand", onClick: () => set({ dialog: { kind: "match", trackId: single.id } }) });
@@ -155,7 +165,7 @@ export function buildMenu(ids: string[], playlist: Playlist | undefined, context
       label: "Remove from this playlist",
       icon: "minus",
       disabled: removable.length === 0,
-      hint: removable.length === 0 ? "Synced from Spotify. Remove it there, or ignore it first." : undefined,
+      hint: removable.length === 0 ? "Part of a synced playlist. Ignore it first to remove it." : undefined,
       onClick: () => removeFromPlaylist(playlist.id, removable),
     });
   }
@@ -366,7 +376,7 @@ export function TrackTable({ rows, playlist, contextId }: { rows: Row[]; playlis
                 </span>
                 <span className="track-artist">
                   {t.source.explicit && <span className="explicit">E</span>}
-                  {m.artists.join(", ")}
+                  <ArtistLinks names={m.artists} />
                 </span>
               </span>
             </span>

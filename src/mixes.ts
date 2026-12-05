@@ -1,7 +1,7 @@
 // Daily Mixes: six mixes of the user's own downloaded songs, grouped by genre or mood,
 // reshuffled every day. Discover Weekly: new music streamed from YouTube Music radios
 // seeded from the songs the user listens to most, refreshed every week.
-import { genreOf, norm } from "./albums";
+import { genreOfSong, norm } from "./albums";
 import { api, errText } from "./api";
 import { knownBpm } from "./analysis";
 import { effectiveMeta } from "./meta";
@@ -153,7 +153,7 @@ export function dailyMixes(lib: Library = get().library, _genreVersion = 0): Mix
     g.push(t);
     groups.set(label, g);
   };
-  for (const t of tracks) add(genreOf(effectiveMeta(t).artists[0]), t);
+  for (const t of tracks) add(genreOfSong(effectiveMeta(t)), t);
   const genreLabels = [...groups.keys()];
   for (const t of tracks) add(moodOf(t), t);
   for (const t of tracks) add(decadeOf(t), t);

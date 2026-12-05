@@ -102,7 +102,7 @@ pub fn files_exist(paths: Vec<String>) -> Vec<bool> {
 }
 
 /// Data files the app writes on its own (not the library or settings) that the user can clear.
-const CLEARABLE: &[&str] = &["stats", "genres", "bpms", "recaps"];
+const CLEARABLE: &[&str] = &["stats", "genres", "styles", "bpms", "recaps"];
 
 #[tauri::command]
 pub fn clear_data_file(app: AppHandle, name: String) -> Result<(), String> {

@@ -18,10 +18,13 @@ import {
   toggleFolder,
   cancelQueued,
   desyncPlaylist,
-  toggleSaveAlbum,
   addToPlaylist,
 } from "../actions";
 import { TRACK_DRAG } from "../nav";
+import { libraryAlbums } from "../albums";
+import { albumMenuItems } from "./Cards";
+import { textMatches } from "../fuzzy";
+import { playList, playListShuffled } from "../player";
 import { Icon } from "../icons";
 import { isSynced, playlistSubtitle, plural } from "../meta";
 import { get, navigate, openMenu, set, useStore, type MenuItem } from "../store";
@@ -60,9 +63,16 @@ function PlaylistStatusIcon({ p }: { p: Playlist }) {
   return p.download ? <Icon name="downloaded" size={13} className="accent inline-icon" /> : null;
 }
 
+/** Waiting to open a playlist after one click (a second click plays it instead). */
+let openTimer = 0;
+
 export function playlistMenuItems(p: Playlist): MenuItem[] {
   const folders = get().library.folders ?? [];
   const items: MenuItem[] = [];
+  const ids = () => p.entries.map((e) => e.trackId);
+  items.push({ label: "Play playlist", icon: "play", onClick: () => playList(p.id, ids()) });
+  items.push({ label: "Play playlist on shuffle", icon: "shuffle", onClick: () => playListShuffled(p.id, ids()) });
+  items.push({ separator: true, label: "" });
   if (isSynced(p)) items.push({ label: "Sync now", icon: "sync", onClick: () => resync(p.id) });
   items.push({
     label: p.download ? "Stop downloading playlist" : "Download playlist",
@@ -232,13 +242,21 @@ export function Sidebar() {
   };
 
   const playlistRow = (p: Playlist, depth = 0) => {
-    if (q && !p.name.toLowerCase().includes(q)) return null;
+    if (q && !p.name.toLowerCase().includes(q) && !textMatches(p.name, q)) return null;
     return (
       <button
         key={p.id}
         className={`library-item ${view.kind === "playlist" && view.id === p.id ? "active" : ""} ${hintClass(p.id)}`}
         style={depth ? { paddingLeft: 8 + depth * 16 } : undefined}
-        onClick={() => navigate({ kind: "playlist", id: p.id })}
+        onClick={(e) => {
+          // One click opens the playlist; a double click just plays it (and stays where you are).
+          window.clearTimeout(openTimer);
+          if (e.detail >= 2) {
+            playList(p.id, p.entries.map((x) => x.trackId));
+            return;
+          }
+          openTimer = window.setTimeout(() => navigate({ kind: "playlist", id: p.id }), 220);
+        }}
         onContextMenu={(e) => {
           e.preventDefault();
           openMenu(e, playlistMenuItems(p));
@@ -261,7 +279,7 @@ export function Sidebar() {
   const folderBlock = (f: Folder, depth = 0): React.ReactNode => {
     const children = groupItems(library, f.id);
     const shownChildren = children.map((c) => (c.kind === "folder" ? folderBlock(c.item as Folder, depth + 1) : playlistRow(c.item as Playlist, depth + 1))).filter(Boolean);
-    if (q && !f.name.toLowerCase().includes(q) && !shownChildren.length) return null;
+    if (q && !f.name.toLowerCase().includes(q) && !textMatches(f.name, q) && !shownChildren.length) return null;
     const open = !f.collapsed || !!q;
     return (
       <div key={f.id} className="folder-block">
@@ -340,9 +358,10 @@ export function Sidebar() {
       onClick={() => navigate({ kind: "album", key: a.key })}
       onContextMenu={(e) => {
         e.preventDefault();
+        const info = libraryAlbums(get().library).get(a.key);
         openMenu(e, [
           { label: "Open album", icon: "note", onClick: () => navigate({ kind: "album", key: a.key }) },
-          { label: "Remove from Your Library", icon: "minus", onClick: () => toggleSaveAlbum(a) },
+          ...albumMenuItems(info ?? { key: a.key, name: a.name, artist: a.artist, cover: a.cover, trackIds: [] }),
         ]);
       }}
     >

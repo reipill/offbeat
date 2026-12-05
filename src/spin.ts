@@ -4,9 +4,10 @@
 // While a song is playing, a touched record eases back to normal speed one second after the
 // last touch. While paused, it keeps spinning at whatever speed it was given until play is
 // pressed, a hand rests on it for a second (record view), or another song starts.
-import { getAudio, scrubTo, setToggleHook } from "./player";
+import { getAudio, scrubShown, scrubTo, setToggleHook, whenSeeked } from "./player";
 import { prepareScratch, releaseScratch, Scratcher } from "./scratch";
 import { get, getTrack, useStore } from "./store";
+import { IS_MAC } from "./audiofile";
 
 export const DEG_PER_SEC = 200; // 33 1/3 rpm
 
@@ -25,6 +26,8 @@ interface Manual {
 }
 
 let manual: Manual | null = null;
+/** Counts hand-offs back to the player, so an old one doesn't touch the volume after a new grab. */
+let handoff = 0;
 let viewOpen = false;
 let raf = 0;
 let last = 0;
@@ -89,7 +92,9 @@ function tick(nowMs: number) {
     else if (atEnd) exitManual(m.wasPlaying ? "resume" : "stop");
     else {
       m.scratcher?.update(m.target, spin.omega / DEG_PER_SEC);
-      if (Math.abs(audio.currentTime - m.target) > 0.04) scrubTo(m.target);
+      // The player itself isn't moved every frame: on macOS each move is slow and they pile up,
+      // so the song repeated a bit when it took over again. It's moved once, on release.
+      scrubShown(m.target);
     }
   } else {
     const want = !audio.paused ? DEG_PER_SEC * audio.playbackRate : 0;
@@ -104,6 +109,8 @@ function enterManual(): Manual | null {
   const t = currentTrack();
   if (!t?.filePath) return null;
   const audio = getAudio();
+  handoff++;
+  audio.volume = get().settings.volume;
   const now = performance.now();
   const m: Manual = { target: audio.currentTime, wasPlaying: !audio.paused, lastInput: now, scratcher: null, dragging: false, lastA: 0, lastT: now, dragVel: spin.omega };
   manual = m;
@@ -139,22 +146,43 @@ function exitManual(how: "resume" | "stop" | "abandon") {
     m.scratcher?.stop();
     return;
   }
-  scrubTo(m.target);
-  if (how === "resume") {
+  const my = ++handoff;
+  if (how === "resume" && m.scratcher) {
+    // The scratch sound keeps playing at normal speed while the player gets to the same spot,
+    // and the two only cross over once the player is really playing there (no repeated bit).
     const FADE = 450;
-    audio.volume = m.scratcher ? 0 : get().settings.volume;
-    audio.play().catch(() => {});
-    m.scratcher?.fadeOut(FADE / 1000);
-    if (m.scratcher) {
+    const sc = m.scratcher;
+    const lead = IS_MAC ? 0.12 : 0.02; // how long the player takes to get there and start
+    sc.cruise(m.target);
+    audio.volume = 0;
+    scrubTo(m.target + lead);
+    let started = false;
+    const begin = () => {
+      if (started) return;
+      started = true;
+      audio.removeEventListener("playing", begin);
+      sc.fadeOut(FADE / 1000);
+      if (my !== handoff) return;
       const start = performance.now();
       const ramp = () => {
+        if (my !== handoff) return;
         const k = Math.min(1, (performance.now() - start) / FADE);
         audio.volume = get().settings.volume * k;
         if (k < 1) requestAnimationFrame(ramp);
       };
       requestAnimationFrame(ramp);
-    }
+    };
+    audio.addEventListener("playing", begin);
+    window.setTimeout(begin, 1200);
+    whenSeeked().then(() => {
+      if (my === handoff) audio.play().catch(() => {});
+    });
+  } else if (how === "resume") {
+    scrubTo(m.target);
+    audio.volume = get().settings.volume;
+    audio.play().catch(() => {});
   } else {
+    scrubTo(m.target);
     m.scratcher?.fadeOut(0.12);
   }
   if (!viewOpen) releaseScratch();

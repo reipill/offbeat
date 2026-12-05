@@ -1,7 +1,7 @@
 // Scratch sound for the record player. The HTML audio player can't play backwards, so while the
 // record is being dragged the sound comes from a decoded copy of the song (and a reversed copy),
 // played through Web Audio at the speed and direction of the hand.
-import { api } from "./api";
+import { fileBytes } from "./audiofile";
 import type { Track } from "./types";
 
 const SR = 44100;
@@ -44,22 +44,31 @@ export function prepareScratch(t: Track): Promise<Buffers | null> {
   if (buffers?.key === key) return Promise.resolve(buffers);
   if (loading?.key === key) return loading.p;
   const p = (async () => {
-    const bytes = await api.readAudioBytes(t.filePath!);
+    // Reuses the copy the player already has in memory (macOS) instead of reading the file again.
+    const bytes = await fileBytes(t.filePath!);
     const off = new OfflineAudioContext(1, SR, SR);
     const dec = await off.decodeAudioData(bytes);
     const n = dec.length;
     const fwd = new AudioBuffer({ length: n, numberOfChannels: 1, sampleRate: dec.sampleRate });
     const rev = new AudioBuffer({ length: n, numberOfChannels: 1, sampleRate: dec.sampleRate });
-    // Done in slices with breaks in between, so the record keeps spinning smoothly.
-    const CHUNK = 262144;
-    const breathe = () => new Promise((res) => setTimeout(res, 0));
+    // Done in slices with breaks in between, so the record keeps spinning smoothly. The breaks use
+    // a message (not setTimeout), which macOS doesn't stretch out the way it does short timers.
+    const CHUNK = 524288;
     const f = fwd.getChannelData(0);
-    for (let c = 0; c < dec.numberOfChannels; c++) {
+    f.set(dec.getChannelData(0));
+    for (let c = 1; c < dec.numberOfChannels; c++) {
       const d = dec.getChannelData(c);
+      for (let s = 0; s < n; s += CHUNK) {
+        const e = Math.min(n, s + CHUNK);
+        for (let i = s; i < e; i++) f[i] += d[i];
+        await breathe();
+      }
+    }
+    if (dec.numberOfChannels > 1) {
       const k = 1 / dec.numberOfChannels;
       for (let s = 0; s < n; s += CHUNK) {
         const e = Math.min(n, s + CHUNK);
-        for (let i = s; i < e; i++) f[i] += d[i] * k;
+        for (let i = s; i < e; i++) f[i] *= k;
         await breathe();
       }
     }
@@ -74,6 +83,16 @@ export function prepareScratch(t: Track): Promise<Buffers | null> {
   })().catch(() => null);
   loading = { key, p };
   return p;
+}
+
+const yielder = new MessageChannel();
+const waiting: (() => void)[] = [];
+yielder.port1.onmessage = () => waiting.shift()?.();
+function breathe(): Promise<void> {
+  return new Promise((res) => {
+    waiting.push(res);
+    yielder.port2.postMessage(0);
+  });
 }
 
 export function releaseScratch() {
@@ -145,6 +164,15 @@ export class Scratcher {
     if (!this.src || dir !== this.dir || Math.abs(this.pos - target) > 0.12) this.start(dir, target);
     this.src!.playbackRate.setTargetAtTime(Math.max(0.05, speed), now, 0.015);
     this.gain.gain.setTargetAtTime(this.volume * Math.min(1, 0.35 + speed * 0.65), now, 0.01);
+  }
+
+  /** Keeps playing forward at normal speed from `at` (while the regular player gets ready). */
+  cruise(at: number) {
+    const c = audioCtx();
+    const now = c.currentTime;
+    if (!this.src || this.dir !== 1 || Math.abs(this.pos - at) > 0.12) this.start(1, at);
+    this.src!.playbackRate.setTargetAtTime(1, now, 0.02);
+    this.gain.gain.setTargetAtTime(this.volume, now, 0.02);
   }
 
   /** Fades out at normal speed, so the regular player can fade in underneath. */

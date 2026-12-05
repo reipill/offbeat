@@ -1,14 +1,17 @@
 // Cards and horizontal shelves used by Home, the library grid and folder pages.
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { libraryAlbums, type AlbumInfo } from "../albums";
+import { albumTracklist, catalogAlbum, libraryAlbums, normKey, sameAlbumName, type AlbumInfo } from "../albums";
+import { addCatalogTrack, isAlbumSaved, toggleSaveAlbum } from "../actions";
+import { sendTracksMenuItem } from "./Devices";
 import { Icon } from "../icons";
-import { hueOf, playlistSubtitle, plural, resolveImage } from "../meta";
+import { effectiveMeta, hueOf, playlistSubtitle, plural, resolveImage } from "../meta";
 import type { Mix } from "../mixes";
-import { playList } from "../player";
-import { get, navigate, openMenu, useStore } from "../store";
+import { addToQueue, playList, playListShuffled } from "../player";
+import { get, navigate, openMenu, set, toast, useStore, type MenuItem } from "../store";
 import { hslHex } from "../theme";
 import type { Folder, Playlist } from "../types";
 import { Cover, CroppedImage } from "./common";
+import { ArtistLinks } from "./ArtistView";
 import { playlistMenuItems } from "./Sidebar";
 
 export function Card({
@@ -76,16 +79,86 @@ export function PlaylistCard({ p, sub }: { p: Playlist; sub?: ReactNode }) {
   );
 }
 
+/** Right-click menu for an album (cards, the album page's "…" button and its header). */
+export function albumMenuItems(a: AlbumInfo): MenuItem[] {
+  const ctx = `album:${a.key}`;
+  const saved = isAlbumSaved(a.key);
+  const items: MenuItem[] = [];
+  if (a.trackIds.length) {
+    items.push({ label: "Play album", icon: "play", onClick: () => playList(ctx, a.trackIds) });
+    items.push({ label: "Play album on shuffle", icon: "shuffle", onClick: () => playListShuffled(ctx, a.trackIds) });
+    items.push({ label: "Add to queue", icon: "queue", onClick: () => addToQueue(a.trackIds) });
+    items.push({ separator: true, label: "" });
+  }
+  items.push({ label: saved ? "Remove from Your Library" : "Save to Your Library", icon: saved ? "checkCircle" : "plus", onClick: () => toggleSaveAlbum(a) });
+  items.push({ label: "Download whole album", icon: "downloadCircle", onClick: () => downloadWholeAlbum(a) });
+  items.push({ label: "Go to artist", icon: "user", onClick: () => navigate({ kind: "artist", name: a.artist }) });
+  if (a.trackIds.length) {
+    items.push({ separator: true, label: "" });
+    items.push({ label: "Export as .zip", icon: "download", onClick: () => set({ dialog: { kind: "exportAlbum", albumKey: a.key } }) });
+    const send = sendTracksMenuItem(a.trackIds);
+    if (send) items.push(send);
+  }
+  return items;
+}
+
+/** Downloads every song on the album that isn't in the library yet (from its full tracklist). */
+export async function downloadWholeAlbum(a: AlbumInfo) {
+  const list = a.key.startsWith("itunes:") ? (await catalogAlbum(a.key.slice(7)))?.list : await albumTracklist(a);
+  if (!list?.length) {
+    toast("Couldn't find this album's tracklist online.", "error");
+    return;
+  }
+  const lib = get().library;
+  // Songs already here (names compared loosely, like on the album page) aren't downloaded again.
+  const have = a.trackIds.map((id) => effectiveMeta(lib.tracks[id]).title);
+  const todo = list.filter(
+    (c) => !have.some((t) => normKey(t) === normKey(c.title) || sameAlbumName(t, c.title)) && lib.tracks[`catalog:${c.catalogId}`]?.status !== "downloaded",
+  );
+  if (!todo.length) {
+    toast("You already have every song on this album.");
+    return;
+  }
+  todo.forEach((c) => addCatalogTrack(c));
+  toast(`Downloading ${todo.length} song${todo.length === 1 ? "" : "s"} from "${a.name}"`);
+}
+
 export function AlbumCard({ a, sub }: { a: AlbumInfo; sub?: ReactNode }) {
   return (
     <Card
+      onContextMenu={(e) => (e.preventDefault(), openMenu(e, albumMenuItems(a)))}
       art={<Cover url={a.cover} seed={a.key} size={0} radius={6} className="fill" />}
       title={a.name}
-      sub={sub ?? `${a.year ? `${a.year} · ` : ""}${a.artist}`}
+      sub={
+        sub ?? (
+          <>
+            {a.year ? `${a.year} · ` : ""}
+            <ArtistLinks names={[a.artist]} />
+          </>
+        )
+      }
       onClick={() => navigate({ kind: "album", key: a.key })}
       onPlay={() => playList(`album:${a.key}`, a.trackIds)}
     />
   );
+}
+
+/**
+ * Every playlist inside a folder, at any depth (the folder's own first, then each subfolder's in
+ * sidebar order). With no folder: every playlist in the library except Liked Songs.
+ */
+export function playlistsUnder(folderId: string | undefined, playlists: Playlist[], folders: Folder[] | undefined): Playlist[] {
+  const byOrder = <T extends { order?: number }>(a: T, b: T) => (a.order ?? 0) - (b.order ?? 0);
+  const out: Playlist[] = [];
+  const seen = new Set<string>();
+  const walk = (id: string | undefined) => {
+    if (id !== undefined && seen.has(id)) return; // a broken parent loop: don't go round forever
+    if (id !== undefined) seen.add(id);
+    out.push(...playlists.filter((p) => p.source.kind !== "liked" && (p.folderId ?? undefined) === id).sort(byOrder));
+    for (const sub of (folders ?? []).filter((x) => (x.parentId ?? undefined) === id).sort(byOrder)) walk(sub.id);
+  };
+  walk(folderId);
+  return out;
 }
 
 export function FolderCard({ f }: { f: Folder }) {
@@ -93,18 +166,23 @@ export function FolderCard({ f }: { f: Folder }) {
   const allFolders = useStore((s) => s.library.folders);
   const playlists = all.filter((p) => p.folderId === f.id);
   const subCount = (allFolders ?? []).filter((x) => x.parentId === f.id).length;
-  // Each playlist's picture framed the way it's framed everywhere else (its crop).
-  const covers = playlists.filter((p) => p.coverUrl).slice(0, 4);
+  // The first four playlists inside (subfolders' too), each framed the way it's framed everywhere
+  // else; missing spots are plain gray. An empty folder keeps the folder icon.
+  const shown = playlistsUnder(f.id, all, allFolders).slice(0, 4);
   return (
     <Card
       art={
-        covers.length >= 4 ? (
+        shown.length ? (
           <div className="collage">
-            {covers.map((p) => (
-              <div key={p.id} className="collage-cell">
-                <CroppedImage url={p.coverUrl!} crop={p.coverCrop} />
-              </div>
-            ))}
+            {[0, 1, 2, 3].map((i) => {
+              const p = shown[i];
+              if (!p) return <div key={`empty${i}`} className="collage-cell empty" />;
+              return (
+                <div key={p.id} className="collage-cell">
+                  {p.coverUrl ? <CroppedImage url={p.coverUrl} crop={p.coverCrop} /> : <Cover seed={p.id} size={0} radius={0} className="fill" />}
+                </div>
+              );
+            })}
           </div>
         ) : (
           <div className="cover folder-cover" style={{ width: "100%", aspectRatio: "1", borderRadius: 6 }}>

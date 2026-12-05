@@ -1,4 +1,6 @@
 // App-level actions that tie together sources, sync, downloads and the UI.
+import { prepareReadings } from "./romaji";
+import { initZoom } from "./zoom";
 import { api, errText } from "./api";
 import { invoke } from "@tauri-apps/api/core";
 import { cancelQueued, dequeue, enqueue, isBusy, pump, wanted, writeTagsFor } from "./downloads";
@@ -104,11 +106,24 @@ async function doInit() {
   initDiscord();
   initUpdater();
   initCoverTheme();
+  initZoom();
   initDevsync().catch((e) => console.warn("Device sync unavailable", e));
   // Keep the app's own yt-dlp current (checks every few days, quietly).
   window.setTimeout(() => api.autoUpdateYtDlp().catch(() => null), 15_000);
   initPlayer();
   window.setTimeout(() => fillGenres().catch(() => {}), 4000);
+  // Romaji/pinyin search: work out readings of Chinese and Japanese names in the background.
+  window.setTimeout(() => {
+    const lib = get().library;
+    const names = new Set<string>();
+    for (const t of Object.values(lib.tracks)) {
+      const m = effectiveMeta(t);
+      names.add(m.title).add(m.album);
+      m.artists.forEach((a) => names.add(a));
+    }
+    lib.playlists.forEach((p) => names.add(p.name));
+    prepareReadings(names);
+  }, 6000);
   // Tempo data and streamed songs not played in a while are removed automatically.
   window.setTimeout(() => pruneSongCaches().catch(() => {}), 8000);
   // Tempos: move the old tempo list onto songs, then measure songs that don't have one yet.
@@ -414,7 +429,7 @@ export async function deletePlaylist(id: string) {
   if (!pl || pl.source.kind === "liked") return;
   const choice = await ask({
     title: `Delete "${pl.name}"?`,
-    body: "This removes the playlist from Offbeat. Nothing changes on Spotify.",
+    body: "This removes the playlist from Offbeat.",
     buttons: [
       { label: "Cancel", value: "cancel", variant: "plain" },
       { label: "Delete", value: "delete", variant: "danger" },
@@ -551,7 +566,7 @@ export function removeTracks(ids: string[], deleteFiles: boolean) {
 export async function deleteSongsEverywhere(ids: string[]) {
   const choice = await ask({
     title: ids.length === 1 ? "Delete this song?" : `Delete ${ids.length} songs?`,
-    body: "Removes them from every playlist and deletes the music files. Synced songs will come back on the next sync unless you remove them on Spotify.",
+    body: "Removes them from every playlist and deletes the music files. Songs in synced playlists will come back on the next sync.",
     buttons: [
       { label: "Cancel", value: "cancel", variant: "plain" },
       { label: "Delete", value: "delete", variant: "danger" },

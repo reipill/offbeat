@@ -103,6 +103,8 @@ export const api = {
       coverUrl: string | null;
       lyrics?: string | null;
       bpm?: number | null;
+      genre?: string | null;
+      style?: string | null;
     },
   ) => invoke<void>("write_tags", { path, tags: { lyrics: null, ...tags } }),
   importAudio: (paths: string[], musicDir: string) =>
@@ -153,6 +155,9 @@ export const api = {
     invoke<{ name: string; description: string; coverPath: string | null; songs: (ZipSongMeta & { path: string })[] }>("import_playlist_zip", { zipPath, musicDir }),
   imageColor: (src: string) => invoke<string>("image_color", { src }),
   readAudioBytes: (path: string) => invoke<ArrayBuffer>("read_audio_bytes", { path }),
+  /** Tempo, first beat, loudness and length, measured natively (fails for Opus). */
+  analyzeAudio: (path: string) =>
+    invoke<{ bpm: number | null; offset: number; loudness: number | null; durationMs: number }>("analyze_audio", { path }),
   writeBpm: (path: string, bpm: number) => invoke<void>("write_bpm", { path, bpm }),
   saveCover: (path: string) => invoke<string>("save_cover", { path }),
   listImages: (dir: string) => invoke<string[]>("list_images", { dir }),

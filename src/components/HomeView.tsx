@@ -1,3 +1,4 @@
+import { ArtistLinks } from "./ArtistView";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createLocalPlaylist, importMusic, installDownloadTools, syncEverything } from "../actions";
 import { libraryAlbums, onGenres, type AlbumInfo } from "../albums";
@@ -122,7 +123,17 @@ function useRecentCard() {
       }
       case "album": {
         const a = albums.get(r.id);
-        return a ? <AlbumCard key={`a${a.key}`} a={a} sub={a.trackIds.length === 1 ? `Single · ${a.artist}` : undefined} /> : null;
+        return a ? <AlbumCard
+            key={`a${a.key}`}
+            a={a}
+            sub={
+              a.trackIds.length === 1 ? (
+                <>
+                  Single · <ArtistLinks names={[a.artist]} />
+                </>
+              ) : undefined
+            }
+          /> : null;
       }
       case "mix": {
         const m = mixes[Number(r.id)];
@@ -367,10 +378,18 @@ export function HomeView() {
               <PlaylistCard key={p.id} p={p} />
             ))}
           </Shelf>
-          <Shelf title="Recently played">{recentlyPlayed}</Shelf>
+          <Shelf title="Recently played" onShowAll={() => navigate({ kind: "recent" })}>{recentlyPlayed}</Shelf>
           <Shelf title="Albums featuring songs you enjoy">
             {enjoyed.map((a) => (
-              <AlbumCard key={a.key} a={a} sub={`${a.artist} · ${plural(a.trackIds.length, "song")} downloaded`} />
+              <AlbumCard
+                key={a.key}
+                a={a}
+                sub={
+                  <>
+                    <ArtistLinks names={[a.artist]} /> · {plural(a.trackIds.length, "song")} downloaded
+                  </>
+                }
+              />
             ))}
           </Shelf>
           <Shelf title="Jump back in">{jumpBack.map(recentCard).filter(Boolean)}</Shelf>

@@ -14,8 +14,9 @@ import { PhotoAlbumView } from "./components/PhotoAlbum";
 import { Dialogs } from "./components/Dialogs";
 import { PairRequestDialog, TransferPanel } from "./components/Devices";
 import { HomeView } from "./components/HomeView";
+import { ArtistView } from "./components/ArtistView";
 import { PlayerBar } from "./components/PlayerBar";
-import { AllSongsView, PlaylistView } from "./components/PlaylistView";
+import { AllSongsView, PlaylistView, RecentView } from "./components/PlaylistView";
 import { SettingsView, pickMusicDir } from "./components/SettingsView";
 import { Sidebar } from "./components/Sidebar";
 import { LyricsView } from "./components/LyricsView";
@@ -31,6 +32,10 @@ function MainView() {
       return <HomeView />;
     case "all":
       return <AllSongsView />;
+    case "recent":
+      return <RecentView />;
+    case "artist":
+      return <ArtistView key={view.name} name={view.name} />;
     case "playlist":
       return <PlaylistView key={view.id} id={view.id} />;
     case "album":

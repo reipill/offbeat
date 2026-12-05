@@ -1,3 +1,4 @@
+import { ArtistLinks } from "./ArtistView";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../icons";
 import { liveActive, liveBands } from "../live";
@@ -175,10 +176,10 @@ export function PlayerBar() {
               <Cover url={meta.coverUrl} seed={track.id} size={56} />
             </button>
             <div className="now-playing-text">
-              <button className="now-playing-title" onClick={goToPlaying} title="Go to where this is playing from" {...nowPlayingDragProps(track.id)}>
+              <button className="now-playing-title" onClick={goToPlaying} {...nowPlayingDragProps(track.id)}>
                 {meta.title}
               </button>
-              <span className="now-playing-artist">{meta.artists.join(", ")}</span>
+              <ArtistLinks names={meta.artists} className="now-playing-artist" />
             </div>
           </>
         ) : null}

@@ -1,6 +1,6 @@
 [package]
 name = "offbeat"
-version = "0.4.1"
+version = "0.4.2"
 description = "Music player that mirrors Spotify playlists to local files"
 edition = "2021"
 
@@ -30,6 +30,9 @@ flate2 = "1"
 discord-rich-presence = "0.2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
+# Decoding songs for tempo and loudness measuring (much faster than the web view). Opus isn't
+# covered; those songs are measured in the web view instead.
+symphonia = { version = "0.5", default-features = false, features = ["aac", "isomp4", "mp3", "flac", "vorbis", "ogg", "wav", "pcm"] }
 
 # Device sync: encrypted peer-to-peer connections (no port forwarding / UPnP), LAN discovery,
 # and code-based pairing.

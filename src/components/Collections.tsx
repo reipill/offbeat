@@ -1,15 +1,16 @@
 // Album, Daily Mix, Discover Weekly, library grid and folder pages.
 import { useEffect, useMemo, useState } from "react";
 import { addCatalogTrack, createFolder, createLocalPlaylist, importStream, renameFolder, toggleSaveAlbum } from "../actions";
-import { albumTracklist, libraryAlbums, norm, type CatalogTrack } from "../albums";
+import { albumTracklist, catalogAlbum, libraryAlbumNamed, libraryAlbums, normKey, sameAlbumName, type CatalogAlbum, type CatalogTrack } from "../albums";
 import { Icon } from "../icons";
 import { effectiveMeta, formatDuration, formatLongDuration, plural, trackDuration } from "../meta";
 import { dailyMixes, getDiscover, loadDiscover, onDiscover } from "../mixes";
 import { currentTrackId, playList, toggle } from "../player";
-import { get, navigate, openMenu, useStore } from "../store";
+import { get, navigate, openMenu, updateSettings, useStore } from "../store";
 import type { Track } from "../types";
-import { Cover, IconButton, useCoverColor } from "./common";
-import { AlbumCard, Card, DiscoverArt, FolderCard, MixArt, PlaylistCard } from "./Cards";
+import { ArtistLinks } from "./ArtistView";
+import { Cover, IconButton, Toggle, useCoverColor } from "./common";
+import { albumMenuItems, AlbumCard, Card, DiscoverArt, FolderCard, MixArt, PlaylistCard, playlistsUnder } from "./Cards";
 import { useFocusRow } from "./TrackTable";
 import { Header, PlayButton } from "./PlaylistView";
 import { buildMenu, TrackTable } from "./TrackTable";
@@ -22,7 +23,19 @@ export function AlbumView({ albumKey }: { albumKey: string }) {
   const library = useStore((s) => s.library);
   const playingId = useStore((s) => s.player.queue[s.player.index]);
   const isPlaying = useStore((s) => s.player.playing);
-  const album = libraryAlbums(library).get(albumKey);
+  // "itunes:<id>": an album from an artist's discography, maybe with nothing downloaded yet.
+  const isCatalog = albumKey.startsWith("itunes:");
+  const [cat, setCat] = useState<CatalogAlbum | null | undefined>(isCatalog ? undefined : null);
+  useEffect(() => {
+    if (!isCatalog) return;
+    let alive = true;
+    catalogAlbum(albumKey.slice(7)).then((c) => alive && setCat(c));
+    return () => {
+      alive = false;
+    };
+  }, [albumKey]);
+  const libAlbum = libraryAlbums(library).get(albumKey) ?? (cat ? libraryAlbumNamed(cat.info.name, cat.info.artist, library) : undefined);
+  const album = libAlbum ?? cat?.info;
   const [list, setList] = useState<CatalogTrack[] | null | undefined>(undefined);
   const color = useCoverColor(album?.cover, albumKey);
   const saved = useStore((s) => !!s.library.savedAlbums?.some((a) => a.key === albumKey));
@@ -30,25 +43,47 @@ export function AlbumView({ albumKey }: { albumKey: string }) {
 
   useEffect(() => {
     if (!album) return;
+    if (cat) return void setList(cat.list);
     let alive = true;
     albumTracklist(album).then((l) => alive && setList(l));
     return () => {
       alive = false;
     };
-  }, [albumKey, !!album]);
+  }, [albumKey, !!album, !!cat]);
 
   const rows: AlbumRow[] = useMemo(() => {
     if (!album) return [];
     const have = album.trackIds.map((id) => library.tracks[id]).filter(Boolean);
     if (!list) return have.map((t, i) => ({ kind: "have", track: t, num: effectiveMeta(t).trackNumber ?? i + 1 }));
+    // Pair each catalog song with the downloaded song it is: best matches first, so an exact
+    // name isn't taken by an earlier, looser match. Names are compared loosely (case, spacing,
+    // "(Remastered)", romanized), and a matching length or track number backs a match up.
+    const score = (c: CatalogTrack, t: Track) => {
+      const m = effectiveMeta(t);
+      const a = normKey(c.title);
+      const b = normKey(m.title);
+      let s = a === b ? 100 : sameAlbumName(c.title, m.title) ? 80 : Math.min(a.length, b.length) >= 3 && (a.startsWith(b) || b.startsWith(a)) ? 40 : 0;
+      if (!s) return 0;
+      if (c.durationMs && Math.abs(c.durationMs - trackDuration(t)) <= 4000) s += 15;
+      if (m.trackNumber && m.trackNumber === c.trackNumber) s += 10;
+      return s;
+    };
+    const pairs: [number, number, Track][] = [];
+    list.forEach((c, ci) => have.forEach((t) => {
+      const sc = score(c, t);
+      if (sc) pairs.push([sc, ci, t]);
+    }));
+    pairs.sort((x, y) => y[0] - x[0]);
     const used = new Set<string>();
+    const byIndex = new Map<number, Track>();
+    for (const [, ci, t] of pairs) {
+      if (used.has(t.id) || byIndex.has(ci)) continue;
+      used.add(t.id);
+      byIndex.set(ci, t);
+    }
     const out: AlbumRow[] = list.map((c, i) => {
-      const n = norm(c.title);
-      const match = have.find((t) => !used.has(t.id) && (norm(effectiveMeta(t).title) === n || norm(effectiveMeta(t).title).startsWith(n) || n.startsWith(norm(effectiveMeta(t).title))));
-      if (match) {
-        used.add(match.id);
-        return { kind: "have", track: match, num: i + 1 };
-      }
+      const match = byIndex.get(i);
+      if (match) return { kind: "have", track: match, num: i + 1 };
       // A song from this album already being downloaded (or failed).
       const pending = library.tracks[`catalog:${c.catalogId}`];
       return { kind: "missing", c, num: i + 1, track: pending };
@@ -58,15 +93,20 @@ export function AlbumView({ albumKey }: { albumKey: string }) {
     return out;
   }, [album, list, library.tracks]);
 
-  if (!album) return <div className="view-empty">None of this album's songs are downloaded anymore.</div>;
+  if (!album) {
+    if (isCatalog && cat === undefined) return <div className="view-empty"><Icon name="spinner" size={20} /></div>;
+    return <div className="view-empty">{isCatalog ? "Couldn't load this album." : "None of this album's songs are downloaded anymore."}</div>;
+  }
   const ids = rows.filter((r) => r.kind === "have").map((r) => (r as any).track.id as string);
   const total = rows.reduce((a, r) => a + (r.kind === "have" ? trackDuration(r.track) : r.c.durationMs), 0);
   const missing = rows.filter((r) => r.kind === "missing" && !r.track) as Extract<AlbumRow, { kind: "missing" }>[];
-  const contextId = `album:${albumKey}`;
+  const contextId = `album:${album.key}`;
+  const menu = () => albumMenuItems({ ...album, trackIds: ids });
   const play = (id: string) => (currentTrackId() === id ? toggle() : playList(contextId, ids, id));
 
   return (
     <div className="view" style={{ ["--header" as any]: color }}>
+      <div onContextMenu={(e) => (e.preventDefault(), openMenu(e, menu()))}>
       <Header
         kind="Album"
         title={album.name}
@@ -74,7 +114,9 @@ export function AlbumView({ albumKey }: { albumKey: string }) {
         cover={<Cover url={album.cover} seed={album.key} size={208} radius={6} className="header-cover" />}
         subtitle={
           <>
-            <strong>{album.artist}</strong>
+            <strong>
+              <ArtistLinks names={[album.artist]} />
+            </strong>
             {album.year && <span>{album.year}</span>}
             <span>
               {list ? `${ids.length} of ${rows.length} songs downloaded` : plural(ids.length, "song")}, {formatLongDuration(total)}
@@ -82,6 +124,7 @@ export function AlbumView({ albumKey }: { albumKey: string }) {
           </>
         }
       />
+      </div>
       <div className="view-body">
         <div className="action-bar">
           <PlayButton contextId={contextId} ids={ids} />
@@ -93,6 +136,7 @@ export function AlbumView({ albumKey }: { albumKey: string }) {
             className={saved ? "saved-toggle on" : "saved-toggle"}
             onClick={() => toggleSaveAlbum(album)}
           />
+          <IconButton icon="more" label="More options" size={26} onClick={(e) => openMenu(e, menu())} />
           {missing.length > 0 && (
             <IconButton icon="downloadCircle" label={`Download the ${plural(missing.length, "missing song")}`} size={30} onClick={() => missing.forEach((r) => addCatalogTrack(r.c))} />
           )}
@@ -322,17 +366,34 @@ export function DiscoverView() {
 
 // ------------------------------------------------------------------ library & folder grids
 
+/** "Show all playlists": the grid lists every playlist inside (any depth) instead of folders. */
+function FlattenToggle() {
+  const on = useStore((s) => s.settings.flattenFolders);
+  const flip = () => updateSettings({ flattenFolders: !on });
+  return (
+    <div className="flatten-toggle" title="Show every playlist inside, including the ones in folders within folders">
+      <span onClick={flip}>Show all playlists</span>
+      <Toggle checked={on} onChange={flip} label="Show all playlists instead of folders" />
+    </div>
+  );
+}
+
 export function LibraryView() {
   const library = useStore((s) => s.library);
   const trackCount = Object.keys(library.tracks).length;
   const liked = library.playlists.find((p) => p.source.kind === "liked");
-  const folders = (library.folders ?? []).filter((f) => !f.parentId).sort((a, b) => a.order - b.order);
-  const loose = library.playlists.filter((p) => p.source.kind !== "liked" && !p.folderId);
+  const recentCount = useStore((s) => (s.stats.played ?? []).filter((p) => !!s.library.tracks[p.id]).length);
+  const flat = useStore((s) => s.settings.flattenFolders);
+  const folders = flat ? [] : (library.folders ?? []).filter((f) => !f.parentId).sort((a, b) => a.order - b.order);
+  const loose = flat ? playlistsUnder(undefined, library.playlists, library.folders) : library.playlists.filter((p) => p.source.kind !== "liked" && !p.folderId);
   const albums = libraryAlbums(library);
   const savedAlbums = [...(library.savedAlbums ?? [])].sort((a, b) => b.savedAt.localeCompare(a.savedAt));
   return (
     <div className="view grid-page">
-      <h1 className="page-title">Your Library</h1>
+      <div className="grid-head">
+        <h1 className="page-title">Your Library</h1>
+        {(library.folders?.length ?? 0) > 0 && <FlattenToggle />}
+      </div>
       <div className="card-grid">
         {liked && <PlaylistCard p={liked} sub={`Playlist · ${plural(liked.entries.length, "song")}`} />}
         <Card
@@ -345,6 +406,17 @@ export function LibraryView() {
           sub={`Library · ${plural(trackCount, "song")}`}
           onClick={() => navigate({ kind: "all" })}
           onPlay={() => playList("all", Object.keys(get().library.tracks))}
+        />
+        <Card
+          art={
+            <div className="cover cover-recent" style={{ width: "100%", aspectRatio: "1", borderRadius: 6 }}>
+              <Icon name="clock" size={48} />
+            </div>
+          }
+          title="Recently played"
+          sub={`Library · ${plural(recentCount, "song")}`}
+          onClick={() => navigate({ kind: "recent" })}
+          onPlay={recentCount ? () => playList("recent", (get().stats.played ?? []).map((p) => p.id)) : undefined}
         />
         {folders.map((f) => (
           <FolderCard key={f.id} f={f} />
@@ -363,6 +435,7 @@ export function LibraryView() {
               title={a.name}
               sub={`Album · ${a.artist}`}
               onClick={() => navigate({ kind: "album", key: a.key })}
+              onContextMenu={(e) => (e.preventDefault(), openMenu(e, albumMenuItems({ key: a.key, name: a.name, artist: a.artist, cover: a.cover, trackIds: [] })))}
             />
           );
         })}
@@ -375,10 +448,13 @@ export function FolderView({ id }: { id: string }) {
   const folder = useStore((s) => s.library.folders?.find((f) => f.id === id));
   const allFolders = useStore((s) => s.library.folders);
   const playlists = useStore((s) => s.library.playlists);
+  const flat = useStore((s) => s.settings.flattenFolders);
   const [editing, setEditing] = useState(false);
   if (!folder) return <div className="view-empty">Folder not found.</div>;
-  const inside = playlists.filter((p) => p.folderId === id).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  const subfolders = (allFolders ?? []).filter((f) => f.parentId === id).sort((a, b) => a.order - b.order);
+  const direct = playlists.filter((p) => p.folderId === id).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const allSub = (allFolders ?? []).filter((f) => f.parentId === id).sort((a, b) => a.order - b.order);
+  const inside = flat && allSub.length ? playlistsUnder(id, playlists, allFolders) : direct;
+  const subfolders = flat ? [] : allSub;
   const parent = (allFolders ?? []).find((f) => f.id === folder.parentId);
   return (
     <div className="view grid-page">
@@ -391,6 +467,7 @@ export function FolderView({ id }: { id: string }) {
           "Folder"
         )}
       </div>
+      <div className="grid-head">
       {editing ? (
         <input
           className="title-input page"
@@ -407,9 +484,11 @@ export function FolderView({ id }: { id: string }) {
           {folder.name}
         </h1>
       )}
+        {allSub.length > 0 && <FlattenToggle />}
+      </div>
       <div className="page-sub">
-        {subfolders.length ? `${plural(subfolders.length, "folder")}, ` : ""}
-        {plural(inside.length, "playlist")}
+        {allSub.length ? `${plural(allSub.length, "folder")}, ` : ""}
+        {plural(direct.length, "playlist")}
         <button className="link-btn page-sub-action" onClick={() => createFolder(undefined, id)}>
           New folder inside
         </button>

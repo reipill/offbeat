@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { setAutoColor } from "../actions";
 import { api } from "../api";
 import { Icon } from "../icons";
@@ -30,7 +31,7 @@ export function Cover({
     size === 0
       ? { width: "100%", aspectRatio: "1", borderRadius: radius }
       : { width: size, height: size, borderRadius: radius, minWidth: size };
-  if (url && !failed && crop && (crop.zoom !== 1 || crop.x !== 50 || crop.y !== 50)) {
+  if (url && !failed && crop && (crop.zoom !== 1 || crop.x !== 50 || crop.y !== 50 || crop.flipX || crop.flipY)) {
     return (
       <div className={`cover cover-cropped ${className ?? ""}`} style={style}>
         <CroppedImage url={url} crop={crop} onError={() => setFailed(true)} />
@@ -54,6 +55,11 @@ export function Cover({
 /** An image filling its box (like object-fit: cover), panned and zoomed by a Crop. */
 export function CroppedImage({ url, crop, onError, className }: { url: string; crop?: Crop; onError?: () => void; className?: string }) {
   const c = crop ?? { x: 50, y: 50, zoom: 1 };
+  // Zoom toward the focus point (as a move plus a zoom around the middle), then mirror the
+  // framed result around the middle, so a flip never changes what part of the image is shown.
+  const tx = (1 - c.zoom) * (c.x - 50);
+  const ty = (1 - c.zoom) * (c.y - 50);
+  const flip = `${c.flipX ? "scaleX(-1) " : ""}${c.flipY ? "scaleY(-1) " : ""}`;
   return (
     <img
       className={`cropped-img ${className ?? ""}`}
@@ -61,7 +67,7 @@ export function CroppedImage({ url, crop, onError, className }: { url: string; c
       alt=""
       draggable={false}
       onError={onError}
-      style={{ objectPosition: `${c.x}% ${c.y}%`, transform: `scale(${c.zoom})`, transformOrigin: `${c.x}% ${c.y}%` }}
+      style={{ objectPosition: `${c.x}% ${c.y}%`, transform: `${flip}translate(${tx}%, ${ty}%) scale(${c.zoom})`, transformOrigin: "50% 50%" }}
     />
   );
 }
@@ -114,7 +120,9 @@ export function Modal({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
-  return (
+  // Drawn at the top of the page, so it covers the whole app even when opened from inside a
+  // scrolling or animated page (which otherwise trapped it inside that page).
+  return createPortal(
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ width }}>
         <div className="modal-head">
@@ -124,7 +132,8 @@ export function Modal({
         <div className="modal-body">{children}</div>
         {footer && <div className="modal-foot">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -564,12 +573,15 @@ export function CropEditor({
     const d = drag.current;
     const el = frame.current;
     if (!d || !el) return;
-    // Dragging right shows more of the left side: the focus point moves the other way.
+    // Dragging right shows more of the left side: the focus point moves the other way
+    // (the opposite way again when the image is mirrored, so it still follows the hand).
     const k = 100 / d.start.zoom;
+    const sx = d.start.flipX ? -1 : 1;
+    const sy = d.start.flipY ? -1 : 1;
     setCrop({
       ...d.start,
-      x: clamp(d.start.x - ((e.clientX - d.x) / el.clientWidth) * k * 1.6, 0, 100),
-      y: clamp(d.start.y - ((e.clientY - d.y) / el.clientHeight) * k * 1.6, 0, 100),
+      x: clamp(d.start.x - sx * ((e.clientX - d.x) / el.clientWidth) * k * 1.6, 0, 100),
+      y: clamp(d.start.y - sy * ((e.clientY - d.y) / el.clientHeight) * k * 1.6, 0, 100),
     });
   };
   const zoomBy = (z: number) => setCrop((c) => ({ ...c, zoom: clamp(Math.round(z * 100) / 100, 1, 4) }));
@@ -577,7 +589,7 @@ export function CropEditor({
     <div className="crop-editor" onMouseDown={(e) => e.stopPropagation()}>
       <div className="crop-head">
         <strong>Adjust image</strong>
-        <small>Drag to move. Scroll or use the slider to zoom.</small>
+        <small>Drag to move. Scroll or use the slider to zoom. Mirror or flip it below.</small>
       </div>
       <div
         ref={frame}
@@ -597,6 +609,12 @@ export function CropEditor({
         <Icon name="plus" size={14} />
       </div>
       <div className="crop-actions">
+        <button className={`btn small ${crop.flipX ? "primary" : "outline"}`} onClick={() => setCrop((c) => ({ ...c, flipX: !c.flipX || undefined }))} title="Mirror left to right">
+          Mirror
+        </button>
+        <button className={`btn small ${crop.flipY ? "primary" : "outline"}`} onClick={() => setCrop((c) => ({ ...c, flipY: !c.flipY || undefined }))} title="Flip upside down">
+          Flip
+        </button>
         <button className="btn plain small" onClick={() => setCrop({ x: 50, y: 50, zoom: 1 })}>
           Reset
         </button>

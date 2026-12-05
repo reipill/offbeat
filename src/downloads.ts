@@ -1,10 +1,12 @@
 // Download queue: match on YouTube -> download with yt-dlp -> write tags.
 import { api, errText, type DownloadResult } from "./api";
-import { effectiveMeta, fileStem } from "./meta";
-import { get, patchTrack } from "./store";
+import { effectiveMeta, fileStem, plural } from "./meta";
+import { get, patchTrack, set, toast, type MetaJob } from "./store";
 import { saveLyricsFile } from "./lyrics";
 import type { Library, TrackMatch } from "./types";
 import { queueTempo } from "./analysis";
+import { fillGenres, genreOfSong, styleOfSong } from "./albums";
+import { newFileVersion } from "./devsync";
 
 const MAX_ATTEMPTS = 3;
 
@@ -92,7 +94,78 @@ export async function writeTagsFor(id: string) {
     year: m.year || null,
     coverUrl: m.coverUrl || null,
     bpm: t.bpm ? Math.round(t.bpm) : null,
+    // The song's own genre, else the artist's (looked up online), so players can sort by genre.
+    genre: genreOfSong(m) || null,
+    style: styleOfSong(m) || null,
   });
+}
+
+let jobCancel = false;
+
+/**
+ * "Update metadata": writes the current details (title, artists, album, year, genre, style, cover,
+ * tempo) into these songs' files again, without downloading. Genres and styles are looked up first
+ * for artists that don't have them; with `tempos`, tempos and loudness are measured again after.
+ * Runs in the background (progress in the panel beside device transfers), whatever page is open.
+ * Files rewritten here are sent again on the next "Send to iPhone".
+ */
+export async function updateMetadata(ids: string[], opts: { tempos?: boolean } = {}): Promise<void> {
+  if (get().metaJob && get().metaJob!.stage !== "done") {
+    toast("Metadata is already being updated.");
+    return;
+  }
+  jobCancel = false;
+  const job = (p: Partial<MetaJob>) => set((s) => ({ metaJob: { ...(s.metaJob ?? { stage: "lookup", done: 0, total: 0, failed: 0 }), ...p } }));
+  const lib = get().library;
+  const list = ids.filter((id) => lib.tracks[id]?.filePath && lib.tracks[id].status === "downloaded");
+  job({ stage: "lookup", done: 0, total: 0, failed: 0 });
+  try {
+    const artists = new Set(list.map((id) => effectiveMeta(lib.tracks[id]).artists[0]).filter(Boolean));
+    await fillGenres(artists.size, [...artists], (done, total) => !jobCancel && job({ done, total })).catch(() => {});
+    if (jobCancel) return;
+    job({ stage: "files", done: 0, total: list.length });
+    let failed = 0;
+    for (let i = 0; i < list.length; i++) {
+      if (jobCancel) return;
+      try {
+        await writeTagsFor(list[i]);
+      } catch {
+        failed++;
+      }
+      job({ done: i + 1, failed });
+    }
+    if (opts.tempos && !jobCancel) {
+      // Tempos and loudness, measured again in the background queue (a BPM you typed stays).
+      const { recheckTempos, onTempoProgress, tempoProgress } = await import("./analysis");
+      recheckTempos(list);
+      job({ stage: "tempos", done: 0, total: list.length });
+      await new Promise<void>((resolve) => {
+        const check = () => {
+          const p = tempoProgress();
+          job({ done: p.done, total: p.total });
+          if (!p.active || jobCancel) {
+            off();
+            window.clearInterval(timer);
+            resolve();
+          }
+        };
+        const off = onTempoProgress(check);
+        // Also checked now and then, in case there's nothing to measure (no progress events).
+        const timer = window.setInterval(check, 2000);
+        check();
+      });
+    }
+    job({ stage: "done" });
+    toast(failed ? `Updated ${list.length - failed} songs, ${failed} files couldn't be written` : `Updated ${plural(list.length, "song")}`);
+  } finally {
+    // The finished panel stays a moment, then goes.
+    window.setTimeout(() => get().metaJob?.stage === "done" && set({ metaJob: null }), 4000);
+    if (jobCancel) set({ metaJob: null });
+  }
+}
+
+export function cancelMetadataUpdate() {
+  jobCancel = true;
 }
 
 async function run(id: string) {
@@ -156,12 +229,18 @@ async function run(id: string) {
       await api.deleteTrackFile(res.path, settings.musicDir).catch(() => {});
       return;
     }
+    const replaced = !!current.filePath && current.status === "downloaded";
     if (current.filePath && current.filePath !== res.path) {
       await api.deleteTrackFile(current.filePath, settings.musicDir).catch(() => {});
     }
+    // A replaced file is a new version your other devices can ask for. A first download just
+    // takes on whatever version is current (another device downloading the same song isn't a change).
+    const ver = (replaced && newFileVersion()) || current.fileVer;
     patchTrack(id, {
       status: "tagging",
       filePath: res.path,
+      fileVer: ver,
+      fileVerHere: ver,
       fallback: {
         ...current.fallback,
         album: current.fallback.album ?? res.album,

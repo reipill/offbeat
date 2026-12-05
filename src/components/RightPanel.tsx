@@ -3,12 +3,13 @@ import { useEffect, useRef, useState } from "react";
 import { isLiked, toggleLike } from "../actions";
 import { getArtistInfo, type ArtistInfo } from "../artist";
 import { Icon } from "../icons";
-import { effectiveMeta, formatDuration, resolveImage, trackDuration } from "../meta";
-import { getAudio, jumpTo, seek } from "../player";
+import { effectiveMeta, formatDuration, resolveImage, timeAgo, trackDuration } from "../meta";
+import { addToQueue, getAudio, jumpTo, playList, seek } from "../player";
 import { getTrack, navigate, openMenu, updateSettings, useCurrentTrack, useStore } from "../store";
 import { Cover, IconButton } from "./common";
 import { activeLine, useLyrics } from "./LyricsView";
 import { goToPlaying, nowPlayingDragProps } from "../nav";
+import { ArtistLinks, goToArtist } from "./ArtistView";
 
 function contextName(contextId: string | null, playlists: { id: string; name: string }[]): string {
   if (!contextId) return "Now playing";
@@ -16,6 +17,8 @@ function contextName(contextId: string | null, playlists: { id: string; name: st
   if (contextId === "queue") return "Queue";
   if (contextId === "search") return "Search";
   if (contextId === "recap") return "Your Recap";
+  if (contextId === "recent") return "Recently played";
+  if (contextId.startsWith("artist:")) return contextId.slice(7);
   if (contextId === "discover") return "Discover Weekly";
   if (contextId.startsWith("mix:")) return `Daily Mix ${String(Number(contextId.slice(4)) + 1).padStart(2, "0")}`;
   if (contextId.startsWith("album:")) return "Album";
@@ -122,7 +125,9 @@ function ArtistCard({ name, fallbackImage, title, album }: { name: string; fallb
         <strong>About the artist</strong>
       </div>
       <div className="np-artist-body">
-        <div className="np-artist-name">{info.name}</div>
+        <button className="np-artist-name artist-link" onClick={() => goToArtist(name)} title="Go to artist page">
+          {info.name}
+        </button>
         {info.description && <div className="np-artist-desc">{info.description}</div>}
         <p className={`np-artist-bio ${expanded ? "open" : ""}`} onClick={() => setExpanded((v) => !v)}>
           {info.extract}
@@ -163,10 +168,10 @@ function NowPlaying() {
       </div>
       <div className="np-title-row">
         <div className="np-titles">
-          <button className="np-title link-title" onClick={goToPlaying} title="Go to where this is playing from" {...nowPlayingDragProps(track.id)}>
+          <button className="np-title link-title" onClick={goToPlaying} {...nowPlayingDragProps(track.id)}>
             {m.title}
           </button>
-          <div className="np-artist-line">{m.artists.join(", ")}</div>
+          <ArtistLinks names={m.artists} className="np-artist-line" />
         </div>
         {track.status === "downloaded" && <Icon name="downloaded" size={18} className="accent" title="Downloaded" />}
         <IconButton icon={liked ? "heart" : "heartOutline"} label={liked ? "Remove from Liked Songs" : "Save to Liked Songs"} active={liked} onClick={() => toggleLike([track.id])} size={20} />
@@ -225,6 +230,75 @@ function NowPlaying() {
       <button className="np-context" onClick={goToPlaying}>
         Playing from {contextName(player.contextId, playlists)}
       </button>
+    </div>
+  );
+}
+
+/** The queue panel: what's up next, and a "Recently played" tab. */
+function QueuePanel() {
+  const [tab, setTab] = useState<"queue" | "recent">("queue");
+  return (
+    <>
+      {/* The highlight slides between the tabs, and the list slides in from that side. */}
+      <div className="seg-tabs queue-tabs" data-tab={tab}>
+        <span className="queue-tabs-pill" aria-hidden />
+        <button className={tab === "queue" ? "on" : ""} onClick={() => setTab("queue")}>
+          Queue
+        </button>
+        <button className={tab === "recent" ? "on" : ""} onClick={() => setTab("recent")}>
+          Recently played
+        </button>
+      </div>
+      <div key={tab} className={`queue-tab-body from-${tab === "queue" ? "left" : "right"}`}>
+        {tab === "queue" ? <Queue /> : <RecentlyPlayed />}
+      </div>
+    </>
+  );
+}
+
+/** The last songs played (newest first). Clicking one plays the list from there. */
+function RecentlyPlayed() {
+  const played = useStore((s) => s.stats.played);
+  const tracks = useStore((s) => s.library.tracks);
+  const currentId = useStore((s) => s.player.queue[s.player.index]);
+  const list = (played ?? []).filter((p) => tracks[p.id]);
+  if (!list.length) {
+    return (
+      <div className="np-empty">
+        <Icon name="clock" size={40} />
+        <p>Nothing played yet</p>
+        <small>Songs you play show up here.</small>
+      </div>
+    );
+  }
+  const ids = list.map((p) => p.id);
+  return (
+    <div className="np-body">
+      {list.map((p) => {
+        const t = tracks[p.id];
+        const m = effectiveMeta(t);
+        return (
+          <button
+            key={p.id}
+            className={`queue-item ${p.id === currentId ? "current" : ""}`}
+            onClick={() => playList("recent", ids, p.id)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              openMenu(e, [
+                { label: "Play now", icon: "play", onClick: () => playList("recent", ids, p.id) },
+                { label: "Add to queue", icon: "queue", onClick: () => addToQueue([p.id]) },
+              ]);
+            }}
+          >
+            <Cover url={m.coverUrl} seed={t.id} size={44} />
+            <div className="queue-text">
+              <span>{m.title}</span>
+              <small>{m.artists.join(", ")}</small>
+            </div>
+            <small className="queue-dur">{timeAgo(p.at)}</small>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -289,10 +363,17 @@ export function RightPanel() {
   return (
     <aside className="panel right-panel">
       <header className="right-head">
-        <strong>{panel === "queue" ? "Queue" : contextName(player.contextId, playlists)}</strong>
+        {panel === "queue" ? (
+          <strong>Queue</strong>
+        ) : (
+          // Where the song is playing from: opens that playlist, album or page.
+          <button className="right-head-context" onClick={goToPlaying} disabled={player.index < 0}>
+            {contextName(player.contextId, playlists)}
+          </button>
+        )}
         <IconButton icon="close" label="Close" size={18} onClick={() => updateSettings({ rightPanel: "none" })} />
       </header>
-      <div className="right-scroll">{panel === "queue" ? <Queue /> : <NowPlaying />}</div>
+      <div className="right-scroll">{panel === "queue" ? <QueuePanel /> : <NowPlaying />}</div>
     </aside>
   );
 }

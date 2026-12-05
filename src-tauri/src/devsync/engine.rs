@@ -85,9 +85,41 @@ pub fn is_lan_ip(ip: IpAddr) -> bool {
                 return v4.is_private() || v4.is_link_local() || v4.is_loopback();
             }
             let seg = v6.segments()[0];
-            v6.is_loopback() || (seg & 0xfe00) == 0xfc00 || (seg & 0xffc0) == 0xfe80
+            v6.is_loopback() || (seg & 0xfe00) == 0xfc00 || (seg & 0xffc0) == 0xfe80 || same_v6_network(v6)
         }
     }
+}
+
+/// Home networks with IPv6 give every device a public address, so two computers side by side
+/// talk over public-looking addresses that never leave the router. They're on this network when
+/// they share this computer's /64 prefix (counted as local, not internet).
+fn same_v6_network(v6: std::net::Ipv6Addr) -> bool {
+    use std::sync::{Mutex, OnceLock};
+    /// When the prefixes were last read, and this computer's /64 prefixes.
+    type Prefixes = (Option<Instant>, Vec<[u16; 4]>);
+    static MINE: OnceLock<Mutex<Prefixes>> = OnceLock::new();
+    let cell = MINE.get_or_init(|| Mutex::new((None, Vec::new())));
+    let mut g = cell.lock().unwrap();
+    if g.0.map(|t| t.elapsed() > Duration::from_secs(60)).unwrap_or(true) {
+        // Asking the system which address it would use to reach the internet sends nothing.
+        let mut prefixes = Vec::new();
+        for probe in ["[2001:4860:4860::8888]:53", "[2606:4700:4700::1111]:53"] {
+            if let Ok(sock) = std::net::UdpSocket::bind("[::]:0") {
+                if sock.connect(probe).is_ok() {
+                    if let Ok(std::net::SocketAddr::V6(a)) = sock.local_addr() {
+                        let s = a.ip().segments();
+                        let p = [s[0], s[1], s[2], s[3]];
+                        if !prefixes.contains(&p) && !a.ip().is_unspecified() {
+                            prefixes.push(p);
+                        }
+                    }
+                }
+            }
+        }
+        *g = (Some(Instant::now()), prefixes);
+    }
+    let s = v6.segments();
+    g.1.iter().any(|p| p == &[s[0], s[1], s[2], s[3]])
 }
 
 /// True only when every path the connection is using goes straight over the local network.

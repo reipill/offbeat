@@ -8,6 +8,8 @@ import type { View } from "./types";
 export function contextView(contextId: string | null): View | null {
   if (!contextId || contextId === "search" || contextId === "queue" || contextId === "recap") return null;
   if (contextId === "all") return { kind: "all" };
+  if (contextId === "recent") return { kind: "recent" };
+  if (contextId.startsWith("artist:")) return { kind: "artist", name: contextId.slice(7) };
   if (contextId === "discover") return { kind: "discover" };
   if (contextId.startsWith("album:")) return { kind: "album", key: contextId.slice(6) };
   if (contextId.startsWith("mix:")) return { kind: "mix", index: Number(contextId.slice(4)) };

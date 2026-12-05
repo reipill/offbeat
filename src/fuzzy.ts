@@ -1,5 +1,7 @@
 // Forgiving search: ignores case, accents, apostrophes and punctuation, and allows small typos
-// ("dont stop beleiving" finds "Don't Stop Believin'").
+// ("dont stop beleiving" finds "Don't Stop Believin'"). Chinese and Japanese names can also be
+// found by typing pinyin or romaji (see romaji.ts).
+import { readingsOf } from "./romaji";
 
 /** Lowercase, no accents, apostrophes dropped, other punctuation turned into spaces. */
 export function searchText(s: string): string {
@@ -72,7 +74,8 @@ export function matcher(query: string): Matcher | null {
   if (!qWords.length) return null;
   const qJoined = qWords.join(" ");
   return (text: string) => {
-    const t = searchText(text);
+    const extra = readingsOf(text);
+    const t = searchText(extra ? `${text} ${extra}` : text);
     const words = t.split(" ");
     const joined = words.join("");
     let total = 0;
@@ -85,4 +88,10 @@ export function matcher(query: string): Matcher | null {
     else if (t.includes(qJoined)) total += 2;
     return total;
   };
+}
+
+/** True when the text matches the query (same rules as search). */
+export function textMatches(text: string, query: string): boolean {
+  const m = matcher(query);
+  return !m || m(text) > 0;
 }

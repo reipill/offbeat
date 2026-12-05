@@ -6,6 +6,7 @@
 // visualizers (progress bar, record player). Built on the first play, since browsers only
 // let audio start after a click.
 import type { Settings } from "./types";
+import { IS_MAC } from "./audiofile";
 
 export const EQ_FREQS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 export const EQ_LABELS = ["32", "64", "125", "250", "500", "1K", "2K", "4K", "8K", "16K"];
@@ -104,7 +105,8 @@ export function ensureGraph(els: HTMLMediaElement[]): boolean {
   if (graph) return true;
   if (failed) return false;
   try {
-    const ctx = new AudioContext({ latencyHint: "playback" });
+    // macOS keeps a lot of audio queued with "playback", which is heard again after a seek.
+    const ctx = new AudioContext({ latencyHint: IS_MAC ? "interactive" : "playback" });
     const preamp = ctx.createGain();
     const filters = makeFilters(ctx);
     const analyser = ctx.createAnalyser();

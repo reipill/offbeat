@@ -1,5 +1,6 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { Meta, Playlist, Track } from "./types";
+import { genreOf, styleOf } from "./albums";
 
 /** Image URLs: http(s) as-is; "local:<path>" (covers from imported files) via the asset protocol. */
 export function resolveImage(url?: string): string | undefined {
@@ -18,6 +19,9 @@ export function baseMeta(t: Track): Meta {
     trackNumber: s.trackNumber ?? t.fallback.trackNumber ?? null,
     year: s.year || t.fallback.year || "",
     coverUrl: s.coverUrl || t.fallback.coverUrl || "",
+    // Unless the song has its own, its artist's genre and style (looked up online).
+    genre: t.fallback.genre || genreOf(s.artists[0]) || genreOf(s.albumArtist) || "",
+    style: t.fallback.style || styleOf(s.artists[0]) || styleOf(s.albumArtist) || "",
   };
 }
 
@@ -33,6 +37,8 @@ export function effectiveMeta(t: Track): Meta {
     trackNumber: o.trackNumber !== undefined ? o.trackNumber : b.trackNumber,
     year: o.year ?? b.year,
     coverUrl: o.coverUrl ?? b.coverUrl,
+    genre: o.genre ?? b.genre,
+    style: o.style ?? b.style,
   };
 }
 
@@ -113,9 +119,9 @@ export function plural(n: number, word: string): string {
 /** A playlist description as plain text (Spotify descriptions can contain HTML links and entities). */
 export function cleanDescription(s: string | undefined): string {
   if (!s) return "";
-  const div = document.createElement("div");
-  div.innerHTML = s.replace(/<[^>]*>/g, " ");
-  return (div.textContent ?? "").replace(/\s+/g, " ").trim();
+  // Parsed as an inert document: nothing in it runs or loads (only entities like &amp; decode).
+  const doc = new DOMParser().parseFromString(s.replace(/<[^>]*>/g, " "), "text/html");
+  return (doc.body.textContent ?? "").replace(/\s+/g, " ").trim();
 }
 
 /** The short line under a playlist's name: its description, or "Playlist · N songs". */

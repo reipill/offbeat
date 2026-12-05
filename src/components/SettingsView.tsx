@@ -5,13 +5,12 @@ import { connectSpotify, disconnectSpotify, installDownloadTools, refreshDlTools
 import { applyEq, eqResponse, EQ_FREQS, EQ_LABELS, EQ_PRESETS, EQ_RANGE } from "../audiograph";
 import { loadDiscover } from "../mixes";
 import { api, errText, type ToolsStatus } from "../api";
-import { pump } from "../downloads";
+import { pump, updateMetadata } from "../downloads";
 import { refreshNormalize } from "../player";
 import { Icon } from "../icons";
 import { ask, navigate, set, toast, updateSettings, useStore } from "../store";
 
 const navigateHome = () => navigate({ kind: "home" });
-import { onTempoProgress, recheckAllTempos, tempoProgress } from "../analysis";
 import { forgetLookups } from "../albums";
 import { forgetFrozenMixes } from "../mixes";
 import { refreshDiscord } from "../discord";
@@ -24,6 +23,10 @@ import { ColorWheel, Toggle } from "./common";
 import { DevicesSettings } from "./Devices";
 import { applyTexture } from "../coverTheme";
 import { applyTheme } from "../theme";
+import { setZoom } from "../zoom";
+import { IS_MAC } from "../audiofile";
+
+const MOD = IS_MAC ? "Cmd" : "Ctrl";
 import { defaultSettings } from "../store";
 import { makeDevRecap, showRecapPopupNow } from "../recap";
 import type { Theme } from "../types";
@@ -40,6 +43,7 @@ function Appearance() {
   const theme = useStore((s) => s.settings.theme);
   const coverTheme = useStore((s) => s.settings.coverTheme);
   const leather = useStore((s) => s.settings.leatherTexture);
+  const uiScale = useStore((s) => s.settings.uiScale ?? 1);
   const [editing, setEditing] = useState<keyof Theme | null>(null);
   const change = (patch: Partial<Theme>) => {
     const next = { ...theme, ...patch };
@@ -90,6 +94,16 @@ function Appearance() {
           <Icon name="reset" size={14} /> Reset colors
         </button>
       </div>
+      <Row label="Display size" hint={`Makes everything in Offbeat bigger or smaller. ${MOD} + and ${MOD} − change it anywhere; ${MOD} 0 goes back to 100%.`}>
+        <div className="zoom-control">
+          <StepSlider min={5} max={20} value={Math.round(uiScale * 10)} format={(v) => `${v * 10}%`} onChange={(v) => setZoom(v / 10)} />
+          {uiScale !== 1 && (
+            <button className="btn outline small" onClick={() => setZoom(1)}>
+              Reset
+            </button>
+          )}
+        </div>
+      </Row>
       <Row label="Colors from the song cover" hint="While a song is playing, the app takes its colors from the cover. With nothing playing, your colors above come back.">
         <Toggle checked={coverTheme} onChange={(v) => updateSettings({ coverTheme: v })} label="Colors from the song cover" />
       </Row>
@@ -116,7 +130,7 @@ const CACHES: { kind: string; label: string; hint: string; perSong?: boolean }[]
   { kind: "discover", label: "Discover Weekly", hint: "Clears weekly, no matter what." },
 ];
 const DATA: { name: string; label: string; hint: string; confirm?: string }[] = [
-  { name: "genres", label: "Artist genres", hint: "Used for Daily Mixes and recaps. Looked up again over time." },
+  { name: "genres", label: "Artist genres and styles", hint: "Used for Daily Mixes, recaps and song files. Looked up again over time." },
   { name: "stats", label: "Listening history", hint: "Minutes per song, recently played. Recaps are built from this.", confirm: "This deletes your listening history. Recently played, Jump back in and future recaps start over. Recaps you already have are kept." },
   { name: "recaps", label: "Saved recaps", hint: "Every recap, including past years.", confirm: "This deletes every saved recap, including past years. It can't be undone." },
 ];
@@ -151,7 +165,10 @@ function SavedData() {
     await api.clearDataFile(name).catch((e) => toast(errText(e), "error"));
     if (name === "stats") set({ stats: { version: 1, years: {}, recent: [] } });
     if (name === "recaps") set({ recaps: [] });
-    if (name === "genres") forgetLookups("genres");
+    if (name === "genres") {
+      await api.clearDataFile("styles").catch(() => {});
+      forgetLookups("genres");
+    }
     refresh();
   };
   const clearAll = async () => {
@@ -284,40 +301,6 @@ function CheckRow({ checked, onChange, label, hint, disabled }: { checked: boole
   );
 }
 
-/** Measure song tempos again (they're found automatically after downloads and imports). */
-function TempoSettings() {
-  const [, force] = useState(0);
-  useEffect(() => onTempoProgress(() => force((v) => v + 1)) as () => void, []);
-  const p = tempoProgress();
-  const missing = useStore((s) => Object.values(s.library.tracks).filter((t) => t.status === "downloaded" && t.filePath && !t.bpm && !t.bpmNone).length);
-  const running = p.active && p.total > 0 && p.done < p.total;
-  return (
-    <section className="settings-section">
-      <h2>Song tempos</h2>
-      <Row
-        label="Tempos (BPM)"
-        hint={
-          running
-            ? `Checking ${p.done.toLocaleString()} of ${p.total.toLocaleString()} songs…`
-            : missing
-              ? `Every song's BPM is found automatically and saved in its details and file tags. ${missing.toLocaleString()} still to measure in the background.`
-              : "Every song's BPM (and loudness, for Normalize volume) is found automatically and saved in its details and file tags. Used for DJ transitions, mood mixes and the record player."
-        }
-      >
-        <button className="btn outline small" disabled={running} onClick={() => recheckAllTempos()}>
-          {running ? <Icon name="spinner" size={14} /> : <Icon name="reset" size={14} />}
-          {running ? "Checking" : "Re-check tempos for all songs"}
-        </button>
-      </Row>
-      {running && (
-        <div className="setup-bar tempo-bar">
-          <i style={{ width: `${(p.done / Math.max(1, p.total)) * 100}%` }} />
-        </div>
-      )}
-    </section>
-  );
-}
-
 /** A vertical custom slider for the equalizer (drag, scroll, arrow keys; double-click resets). */
 function VSlider({ value, min, max, step, disabled, onChange, label }: { value: number; min: number; max: number; step: number; disabled?: boolean; onChange: (v: number) => void; label: string }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -375,7 +358,25 @@ function VSlider({ value, min, max, step, disabled, onChange, label }: { value: 
  * A notched slider: one tick per step, a filled groove, and a knob that shows its value in a
  * bubble while you drag. Arrow keys work too.
  */
-function StepSlider({ min, max, value, onChange, disabled, unit = "" }: { min: number; max: number; value: number; onChange: (v: number) => void; disabled?: boolean; unit?: string }) {
+function StepSlider({
+  min,
+  max,
+  value,
+  onChange,
+  disabled,
+  unit = "",
+  format,
+}: {
+  min: number;
+  max: number;
+  value: number;
+  onChange: (v: number) => void;
+  disabled?: boolean;
+  unit?: string;
+  /** How a value is shown (instead of the number and unit). */
+  format?: (v: number) => string;
+}) {
+  const show = (v: number) => (format ? format(v) : `${v}${unit}`);
   const ref = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState(false);
   const steps = max - min;
@@ -417,20 +418,11 @@ function StepSlider({ min, max, value, onChange, disabled, unit = "" }: { min: n
         ))}
       </div>
       <div className="step-knob" style={{ left: `${pct}%` }}>
-        <span className="step-bubble">
-          {value}
-          {unit}
-        </span>
+        <span className="step-bubble">{show(value)}</span>
       </div>
       <div className="step-labels">
-        <span>
-          {min}
-          {unit}
-        </span>
-        <span>
-          {max}
-          {unit}
-        </span>
+        <span>{show(min)}</span>
+        <span>{show(max)}</span>
       </div>
     </div>
   );
@@ -832,6 +824,7 @@ export function SettingsView() {
       <section className="settings-section">
         <h2>Downloads</h2>
         <p className="settings-note">Songs only download for playlists whose Download toggle is on, or when you download a song yourself.</p>
+        <TagRewriteRow />
         <Row label="Format" hint="M4A plays everywhere and sounds best for its size. MP3 is the most compatible. Opus is smallest.">
           <select value={settings.format} onChange={(e) => updateSettings({ format: e.target.value as AudioFormat })}>
             <option value="m4a">M4A (AAC)</option>
@@ -872,7 +865,6 @@ export function SettingsView() {
           </select>
         </Row>
       </section>
-          <TempoSettings />
       <section className="settings-section">
         <h2>Tools</h2>
         <p className="settings-note">
@@ -1020,5 +1012,27 @@ export function SettingsView() {
         </div>
       </div>
     </div>
+  );
+}
+
+/** "Update metadata": every song's details written into its file again, and tempos measured again. */
+function TagRewriteRow() {
+  const job = useStore((s) => s.metaJob);
+  const running = !!job && job.stage !== "done";
+  return (
+    <Row
+      label="Update metadata"
+      hint="Writes each song's title, artists, album, year, genre, style and cover into its file, and measures tempos again. Updated files are sent again the next time you use Send to iPhone."
+    >
+      <button className="btn outline small" disabled={running} onClick={() => updateMetadata(Object.keys(useStore.getState().library.tracks), { tempos: true })}>
+        {running ? (
+          <>
+            <Icon name="spinner" size={14} /> Updating
+          </>
+        ) : (
+          "Update metadata"
+        )}
+      </button>
+    </Row>
   );
 }

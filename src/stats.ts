@@ -13,7 +13,7 @@ export async function loadStats() {
     const raw = await api.loadJson("stats");
     if (raw) {
       const s = JSON.parse(raw) as Stats;
-      set({ stats: { version: 1, years: s.years ?? {}, recent: s.recent ?? [] } });
+      set({ stats: { version: 1, years: s.years ?? {}, recent: s.recent ?? [], played: s.played ?? [] } });
     }
   } catch {
     /* start fresh */
@@ -58,7 +58,7 @@ export function flushListen() {
     y.hours[now.getHours()] += ms;
     if (t) {
       const m = effectiveMeta(t);
-      y.meta[id] = { title: m.title, artists: m.artists, album: m.album, albumArtist: m.albumArtist, cover: m.coverUrl || undefined };
+      y.meta[id] = { title: m.title, artists: m.artists, album: m.album, albumArtist: m.albumArtist, cover: m.coverUrl || undefined, genre: m.genre || undefined };
     }
     return { stats: { ...s.stats, years: { ...s.stats.years, [year]: y } } };
   });
@@ -70,12 +70,26 @@ export function flushListen() {
 /** Turns a player context id into a "recently played" item. */
 export function contextToRecent(contextId: string | null, trackId: string): Pick<RecentItem, "kind" | "id"> | null {
   if (!contextId) return null;
-  if (contextId === "search" || contextId === "queue" || contextId === "recap") return { kind: "track", id: trackId };
+  if (contextId === "search" || contextId === "queue" || contextId === "recap" || contextId === "recent" || contextId.startsWith("artist:")) return { kind: "track", id: trackId };
   if (contextId === "all") return { kind: "all", id: "all" };
   if (contextId === "discover") return { kind: "discover", id: "discover" };
   if (contextId.startsWith("album:")) return { kind: "album", id: contextId.slice(6) };
   if (contextId.startsWith("mix:")) return { kind: "mix", id: contextId.slice(4) };
   return { kind: "playlist", id: contextId };
+}
+
+/** How many songs "Recently played" keeps. */
+export const PLAYED_KEEP = 40;
+
+/** Puts a song at the top of "Recently played". */
+export function recordPlayed(trackId: string) {
+  if (!trackId) return;
+  const at = new Date().toISOString();
+  set((s) => {
+    const rest = (s.stats.played ?? []).filter((p) => p.id !== trackId);
+    return { stats: { ...s.stats, played: [{ id: trackId, at }, ...rest].slice(0, PLAYED_KEEP) } };
+  });
+  save();
 }
 
 export function recordContext(contextId: string | null, trackId: string) {

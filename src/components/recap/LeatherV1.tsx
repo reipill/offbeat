@@ -7,7 +7,7 @@
 // CURRENT_RECAP_DESIGN in recap.ts at it. Only recaps made after that use the new one.
 // Tap right for next, left for back, hold to pause, Esc to close.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { genreOf, norm } from "../../albums";
+import { genreOf, genreOfSong, norm } from "../../albums";
 import { Icon } from "../../icons";
 import { effectiveMeta, resolveImage } from "../../meta";
 import { getAudio, toggle } from "../../player";
@@ -133,7 +133,7 @@ function songsFor(r: Recap) {
   const byAlbum = (name?: string) =>
     name ? uniq([...yearSongs.filter((id) => norm(metaOf(id)?.album ?? "") === norm(name)), ...librarySongs((_, al) => norm(al) === norm(name))]) : [];
   const byGenre = (g?: string) =>
-    g ? uniq([...yearSongs.filter((id) => genreOf(metaOf(id)?.artists[0] ?? "") === g), ...librarySongs((a) => genreOf(a) === g)]) : [];
+    g ? uniq([...yearSongs.filter((id) => { const m = metaOf(id); return !!m && genreOfSong(m) === g; }), ...librarySongs((a) => genreOf(a) === g)]) : [];
   /** First candidate no other slide uses; else a repeat; strict slides never go further. */
   const pick = (strict: boolean, ...lists: string[][]) => {
     const flat = uniq(lists.flat());
