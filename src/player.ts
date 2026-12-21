@@ -2,7 +2,7 @@
 // (Discover Weekly songs that aren't in the library yet).
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { api, errText } from "./api";
-import { fileUrl, IS_MAC, preloadFile, setInUse } from "./audiofile";
+import { fileUrl, IS_WEBKIT, preloadFile, setInUse } from "./audiofile";
 import { effectiveMeta, resolveImage, trackDuration } from "./meta";
 import { addListen, flushListen, recordContext, recordPlayed } from "./stats";
 import { get, getTrack, patchTrack, set, toast, updateSettings, type PlayerState } from "./store";
@@ -467,9 +467,9 @@ function gatedSeek(el: HTMLAudioElement, sec: number) {
     el.removeEventListener("seeked", onSeeked);
     if (my === seekGate) rampElementGain(el, 0, 1, 0.06);
   };
-  // After "seeked", wait for the playhead to really move on (macOS still flushes old audio first).
+  // After "seeked", wait for the playhead to really move on (WebKit still flushes old audio first).
   const onSeeked = () => {
-    if (!IS_MAC) return open();
+    if (!IS_WEBKIT) return open();
     const from = el.currentTime;
     const t0 = performance.now();
     const check = () => {

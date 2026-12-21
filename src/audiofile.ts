@@ -1,11 +1,15 @@
 // Song files for the players. On macOS the webview's audio player streams files from Tauri's asset
 // protocol slowly: every seek is a new request, so skipping around waits and replays a moment of old
-// audio. There the current and next songs are read into memory once and played from blob URLs
-// instead, which seek instantly. Windows plays the asset URL directly (it's already instant there).
+// audio. Linux uses WebKit too and behaves the same. There the current and next songs are read into
+// memory once and played from blob URLs instead, which seek instantly. Windows plays the asset URL
+// directly (it's already instant there).
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { api } from "./api";
 
 export const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent);
+export const IS_LINUX = !IS_MAC && /Linux/i.test(navigator.platform || navigator.userAgent);
+/** WebKit (macOS, Linux): play songs from memory rather than streaming the file. */
+export const IS_WEBKIT = IS_MAC || IS_LINUX;
 
 interface Entry {
   url: string;
@@ -65,7 +69,7 @@ function trim() {
 
 /** What to put in a player's src for this file. */
 export async function fileUrl(path: string): Promise<string> {
-  if (!IS_MAC) return convertFileSrc(path);
+  if (!IS_WEBKIT) return convertFileSrc(path);
   try {
     return (await load(path)).url;
   } catch {
@@ -73,9 +77,9 @@ export async function fileUrl(path: string): Promise<string> {
   }
 }
 
-/** Starts reading a song into memory ahead of time (macOS), so it starts without a wait. */
+/** Starts reading a song into memory ahead of time (macOS, Linux), so it starts without a wait. */
 export function preloadFile(path: string) {
-  if (IS_MAC) load(path).catch(() => {});
+  if (IS_WEBKIT) load(path).catch(() => {});
 }
 
 /** The file's bytes (a fresh copy each time, since decoding consumes it). Reuses the in-memory copy if there is one. */
