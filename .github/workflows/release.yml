@@ -80,6 +80,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          # GStreamer plugins, copied into the AppImage (bundleMediaFramework) so songs play on any
+          # distro. Without them WebKit finds no audio output and the window freezes on play.
+          sudo apt-get install -y gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-pulseaudio
 
       - name: Set up Node
         uses: actions/setup-node@v4
