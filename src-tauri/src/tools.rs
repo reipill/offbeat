@@ -35,13 +35,44 @@ pub fn resolve(app: &AppHandle, explicit: Option<&str>, name: &str) -> Option<Pa
     which::which(name).ok()
 }
 
+/// The AppImage's mount folder when running from an AppImage (Linux only).
+fn appimage_dir() -> Option<String> {
+    if !cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_none() {
+        return None;
+    }
+    std::env::var("APPDIR").ok().map(|d| d.trim_end_matches('/').to_string()).filter(|d| d.len() > 1)
+}
+
 pub fn command(app: &AppHandle, program: &PathBuf) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new(program);
+    // Inside an AppImage, the bundle points LD_LIBRARY_PATH (and PYTHONPATH, GStreamer paths…)
+    // at its own older libraries. System tools like /usr/bin/ffmpeg then crash on load, and
+    // yt-dlp reports "ffmpeg not found". Give child processes the system's environment instead.
+    let appdir = appimage_dir();
+    if let Some(appdir) = &appdir {
+        for (key, value) in std::env::vars_os() {
+            if key == "PATH" {
+                continue;
+            }
+            let Some(v) = value.to_str() else { continue };
+            if !v.contains(appdir.as_str()) {
+                continue;
+            }
+            let kept: Vec<&str> = v.split(':').filter(|e| !e.is_empty() && !e.starts_with(appdir.as_str())).collect();
+            if kept.is_empty() {
+                cmd.env_remove(&key);
+            } else {
+                cmd.env(&key, kept.join(":"));
+            }
+        }
+    }
     // Make tools in our bin folder (e.g. deno, ffmpeg) visible to yt-dlp.
     if let Ok(dir) = bin_dir(app) {
         let mut paths = vec![dir];
         if let Some(existing) = std::env::var_os("PATH") {
-            paths.extend(std::env::split_paths(&existing));
+            paths.extend(
+                std::env::split_paths(&existing).filter(|p| appdir.as_ref().map_or(true, |a| !p.starts_with(a))),
+            );
         }
         if let Ok(joined) = std::env::join_paths(paths) {
             cmd.env("PATH", joined);
