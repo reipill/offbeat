@@ -35,12 +35,21 @@ pub fn resolve(app: &AppHandle, explicit: Option<&str>, name: &str) -> Option<Pa
     which::which(name).ok()
 }
 
-/// The AppImage's mount folder when running from an AppImage (Linux only).
+/// When running from an AppImage (Linux only): the path prefix of AppImage mount folders, e.g.
+/// "/tmp/.mount_". Not just this run's APPDIR: after the updater replaces the AppImage and
+/// restarts it, the variables still hold paths from the previous run's mount as well.
 fn appimage_dir() -> Option<String> {
     if !cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_none() {
         return None;
     }
-    std::env::var("APPDIR").ok().map(|d| d.trim_end_matches('/').to_string()).filter(|d| d.len() > 1)
+    let dir = std::env::var("APPDIR").ok()?.trim_end_matches('/').to_string();
+    if dir.len() <= 1 {
+        return None;
+    }
+    Some(match dir.find("/.mount_") {
+        Some(i) => dir[..i + "/.mount_".len()].to_string(),
+        None => dir,
+    })
 }
 
 pub fn command(app: &AppHandle, program: &PathBuf) -> tokio::process::Command {
@@ -71,7 +80,8 @@ pub fn command(app: &AppHandle, program: &PathBuf) -> tokio::process::Command {
         let mut paths = vec![dir];
         if let Some(existing) = std::env::var_os("PATH") {
             paths.extend(
-                std::env::split_paths(&existing).filter(|p| appdir.as_ref().map_or(true, |a| !p.starts_with(a))),
+                std::env::split_paths(&existing)
+                    .filter(|p| appdir.as_ref().map_or(true, |a| !p.to_string_lossy().starts_with(a.as_str()))),
             );
         }
         if let Ok(joined) = std::env::join_paths(paths) {
