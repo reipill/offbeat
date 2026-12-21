@@ -2,7 +2,7 @@
 // (Discover Weekly songs that aren't in the library yet).
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { api, errText } from "./api";
-import { fileUrl, IS_WEBKIT, preloadFile, setInUse } from "./audiofile";
+import { fileUrl, IS_LINUX, IS_WEBKIT, preloadFile, setInUse } from "./audiofile";
 import { effectiveMeta, resolveImage, trackDuration } from "./meta";
 import { addListen, flushListen, recordContext, recordPlayed } from "./stats";
 import { get, getTrack, patchTrack, set, toast, updateSettings, type PlayerState } from "./store";
@@ -339,8 +339,16 @@ function djOn() {
   return true;
 }
 
+/**
+ * Linux's player (GStreamer) handles every speed change as a jump to the current position: a smooth
+ * speed ramp becomes dozens of jumps that stutter, and on a song that's still loading it can land
+ * far into it. There the DJ effects keep their fades and tape sound but leave the speed alone.
+ */
+const SMOOTH_SPEED = !IS_LINUX;
+
 /** Changes a player's speed smoothly (pitch follows, like a tape or a record). */
 function rateRamp(el: HTMLAudioElement, from: number, to: number, sec: number, alive: () => boolean, keepPitch = true): Promise<void> {
+  if (!SMOOTH_SPEED) return new Promise((resolve) => window.setTimeout(resolve, sec * 1000));
   return new Promise((resolve) => {
     (el as any).preservesPitch = keepPitch;
     const start = performance.now();
@@ -361,7 +369,7 @@ function tapeIn(el: HTMLAudioElement, alive: () => boolean) {
   rampElementGain(el, 0, 1, 0.3);
   rampTapeFx(el, 0.8, 0.01);
   window.setTimeout(() => alive() && rampTapeFx(el, 0, 0.7), 60);
-  rateRamp(el, 0.62, 1, 0.55, alive, false).then(() => alive() && ((el as any).preservesPitch = true));
+  rateRamp(el, 0.62, 1, 0.55, alive, false).then(() => SMOOTH_SPEED && alive() && ((el as any).preservesPitch = true));
 }
 
 /** The tape slowing to a stop, getting muffled and crackly. */
@@ -407,7 +415,7 @@ async function djSwitch(target: number | "restart", kind: "skip" | "end") {
 
 /** How much to speed up or slow down song B so its beat matches song A, if they're close enough. */
 function tempoMatch(a?: number, b?: number): number | null {
-  if (!a || !b) return null;
+  if (!a || !b || !SMOOTH_SPEED) return null;
   let r = a / b;
   while (r > 1.42) r /= 2;
   while (r < 0.71) r *= 2;
