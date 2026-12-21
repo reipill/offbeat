@@ -117,6 +117,9 @@ jobs:
             Offbeat also needs yt-dlp (installs from Settings), FFmpeg and Deno. See the README.
           releaseDraft: true
           prerelease: false
+          # latest.json is written once by the publish job: four jobs updating it at the same
+          # time delete each other's copy and fail with "Not Found".
+          uploadUpdaterJson: false
           args: ${{ matrix.args }}
 
   publish:
@@ -124,7 +127,21 @@ jobs:
     needs: [check, build]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Write latest.json (where installed copies look for updates)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${{ needs.check.outputs.version }}"
+          mkdir sigs
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.sig' --dir sigs
+          node scripts/updater-json.mjs "$TAG" "$GITHUB_REPOSITORY" sigs > latest.json
+          cat latest.json
+          gh release upload "$TAG" latest.json --repo "$GITHUB_REPOSITORY" --clobber
+
       # Published only once every platform uploaded, so the updater never sees half a release.
-      - env:
+      - name: Publish
+        env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release edit "v${{ needs.check.outputs.version }}" --repo "${{ github.repository }}" --draft=false --latest
