@@ -2,21 +2,14 @@
 // They're brushed off with the mouse on its own page, which starts the clock again. Everywhere else
 // they're only shown.
 import { useMemo } from "react";
-import { wearTarget } from "./wear";
-import { get, mutateLibrary, set, useStore } from "./store";
+import type { Dusty } from "../../src/pluginApi";
+import { wearTarget } from "../../src/wear";
+import { get, mutateLibrary, set, useStore } from "../../src/store";
 
 const DAY = 86400_000;
 /** The first web shows up after this many days, and it's completely covered after the second. */
 const FROM = 30;
 const FULL = 150;
-
-export interface Dusty {
-  target: string | null;
-  kind: "playlist" | "album";
-  id: string;
-  /** When it was made or saved, for ones never played. Without it they stay clean. */
-  born?: string;
-}
 
 type Record = { d?: number; w?: { v: number; at: number } } | undefined;
 /** 0 (clean) to 1 (completely covered), in steps. */

@@ -2,21 +2,21 @@
 // stickers, and exporting it as a video.
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { errText } from "../api";
-import { useFlip } from "../flip";
-import { matcher } from "../fuzzy";
-import { Icon } from "../icons";
-import { effectiveMeta, formatDuration, plural, uid } from "../meta";
-import { createMixtape, deleteMixtape, lengthOf, PENS, SHELLS, SIDES, sidesOf, updateMixtape } from "../mixtapes";
-import { cancelVideo, exportVideo, loadStickers, type VideoOptions } from "../mixtapeVideo";
-import { playList, toggle } from "../player";
-import { ask, navigate, openMenu, toast, useStore } from "../store";
-import { drawTape, TAPE_H, TAPE_W, WRITE, type StickerImages } from "../tapeDraw";
-import { STICKER_IDS } from "../stickerArt";
-import type { Mixtape, StickerPlacement, Track } from "../types";
-import { Cover, IconButton, Modal } from "./common";
-import { Select } from "./Select";
-import { carry, grabPoint, importedMenu, importStickers, peelFx, removeImported, StickerItem, stickerSrc } from "./Stickers";
+import { errText } from "../../src/api";
+import { useFlip } from "../../src/flip";
+import { matcher } from "../../src/fuzzy";
+import { Icon } from "../../src/icons";
+import { effectiveMeta, formatDuration, plural, uid } from "../../src/meta";
+import { createMixtape, deleteMixtape, lengthOf, PENS, SHELLS, SIDES, sidesOf, updateMixtape } from "./tapes";
+import { cancelVideo, exportVideo, loadStickers, type VideoOptions } from "./video";
+import { playList, toggle } from "../../src/player";
+import { ask, navigate, openMenu, toast, useStore } from "../../src/store";
+import { drawTape, TAPE_H, TAPE_W, WRITE, type StickerImages } from "./tapeDraw";
+import { STICKER_IDS } from "../../src/stickerArt";
+import type { Mixtape, StickerPlacement, Track } from "../../src/types";
+import { Cover, IconButton, Modal } from "../../src/components/common";
+import { Select } from "../../src/components/Select";
+import { carry, grabPoint, importedMenu, importStickers, peelFx, removeImported, StickerItem, stickerSrc } from "../../src/components/Stickers";
 
 function useStickerImages(m: Mixtape | undefined): StickerImages {
   const key = m ? [...new Set(m.stickers.map((s) => s.art))].sort().join("|") : "";

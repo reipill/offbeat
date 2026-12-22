@@ -1,5 +1,6 @@
 // Search bar at the top: find a downloaded song and play just that song, or jump to an album.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { onReadings } from "../romaji";
 import { libraryAlbums } from "../albums";
 import { Icon } from "../icons";
 import { effectiveMeta, formatDuration, trackDuration } from "../meta";
@@ -37,6 +38,12 @@ export function TopSearch() {
   }, []);
 
   // Forgiving matching: typos, missing apostrophes and accents are fine.
+  // Japanese readings are worked out in the background: search again once they're there.
+  const [readings, setReadings] = useState(0);
+  useEffect(() => {
+    const off = onReadings(() => setReadings((v) => v + 1));
+    return () => void off();
+  }, []);
   const found = useMemo(() => {
     const m = matcher(q);
     if (!m) return [];
@@ -52,7 +59,7 @@ export function TopSearch() {
       .filter(Boolean)
       .sort((a, b) => b!.score - a!.score || a!.m.title.localeCompare(b!.m.title))
       .slice(0, 8) as { t: (typeof library.tracks)[string]; m: ReturnType<typeof effectiveMeta> }[];
-  }, [q, library.tracks]);
+  }, [q, library.tracks, readings]);
   // Then songs with those words in their lyrics. Each shows the line.
   const songs = useMemo(() => {
     const byName: { t: Track; m: ReturnType<typeof effectiveMeta>; line: string | null }[] = found.map((x) => ({ ...x, line: lyricLine(x.t.id, q) }));
@@ -68,7 +75,7 @@ export function TopSearch() {
       .sort((x, y) => y.score - x.score)
       .slice(0, 3)
       .map((x) => x.a);
-  }, [q, library]);
+  }, [q, library, readings]);
 
   const total = songs.length + albums.length;
   useEffect(() => setSel(0), [q]);

@@ -21,6 +21,7 @@ if (!existsSync(join(root, "src-tauri", "tauri.conf.json"))) {
 const inside = (dir, test) => (existsSync(join(root, dir)) ? readdirSync(join(root, dir)).filter((f) => test.test(f)).map((f) => join(dir, f)) : []);
 const targets = [
   "dist",
+  "plugins/.build",
   "src-tauri/target",
   "src-tauri/gen/schemas",
   ...inside(".", /^(npm-debug.*|.+\.log|.+\.tsbuildinfo|vite\.config\.ts\.timestamp-.*|.+\.zip\.part)$/),

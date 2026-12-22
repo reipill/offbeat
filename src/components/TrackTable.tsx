@@ -1,5 +1,6 @@
+import { pluginSongMenu } from "../plugins";
+import { SongBadge } from "./Plugged";
 import { useFlip } from "../flip";
-import { SongBadge } from "./Pressing";
 import { TRACK_DRAG } from "../dragTrack";
 import { notNowItems } from "../notNow";
 import { isSnoozed, snoozeLeft } from "../snooze";
@@ -194,7 +195,7 @@ export function buildMenu(ids: string[], playlist: Playlist | undefined, context
       onClick: () => revealItemInDir(single.filePath!).catch((e) => toast(String(e), "error")),
     });
   }
-  items.push(...moreItems(more), { separator: true, label: "" });
+  items.push(...pluginSongMenu(ids), ...moreItems(more), { separator: true, label: "" });
   if (playlist) {
     const removable = ids.filter((id) => canRemoveEntry(playlist, id));
     items.push({
@@ -445,7 +446,8 @@ export function TrackTable({ rows, playlist, contextId, movable = false }: { row
             <span className="col-title">
               <span className="press-wrap">
                 <Cover url={m.coverUrl} seed={t.id} size={40} />
-                <SongBadge id={t.id} size={15} from={4} />
+                {/* Not in daily mixes and Discover Weekly, which nobody keeps. */}
+                {!/^(mix:|discover)/.test(contextId) && <SongBadge id={t.id} size={15} from={4} />}
               </span>
               <span className="title-text">
                 <span className="track-name">

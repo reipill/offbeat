@@ -181,7 +181,7 @@ impl Drop for Waiting {
 }
 
 async fn wait_for_lan(conn: &Connection) -> bool {
-    let until = Instant::now() + Duration::from_secs(6);
+    let until = Instant::now() + Duration::from_secs(10);
     while Instant::now() < until {
         if conn_is_lan(conn) {
             return true;

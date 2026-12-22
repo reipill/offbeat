@@ -1,0 +1,72 @@
+/* ------------------------------------------------------------ rare pressings */
+.press { position: absolute; right: 6px; bottom: 6px; z-index: 2; border-radius: 50%; display: grid; place-items: center; background: var(--pc); box-shadow: 0 0 0 1.5px var(--pe), 0 2px 5px rgba(0, 0, 0, 0.55); transition: opacity 0.15s; animation: pressIn 0.4s cubic-bezier(0.3, 1.6, 0.5, 1); overflow: hidden; }
+@keyframes pressIn { from { opacity: 0; transform: scale(0.2) rotate(-200deg); } }
+/* Grooves, the label and the hole. */
+.press::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle, transparent 38%, rgba(0, 0, 0, 0.2) 40% 43%, transparent 45% 55%, rgba(0, 0, 0, 0.16) 57% 60%, transparent 62%); }
+.press i { position: relative; width: 34%; height: 34%; border-radius: 50%; background: radial-gradient(circle, var(--pe) 0 26%, rgba(255, 255, 255, 0.88) 30%); }
+.press { cursor: pointer; pointer-events: auto; transition: right 0.22s cubic-bezier(0.3, 0.9, 0.4, 1), filter 0.15s, scale 0.18s cubic-bezier(0.3, 1.6, 0.5, 1); }
+.press:hover { filter: brightness(1.15); scale: 1.18; }
+/* It makes room for the play button. */
+.card:hover .press { right: 64px; }
+/* Over the "Edit details" shade, which steps back while the mouse is on the badge. */
+.header-cover-wrap .press { z-index: 4; }
+.header-cover-wrap.editable:has(.press:hover) .header-cover-edit { opacity: 0; }
+.library-item .press { right: -4px; bottom: -4px; }
+/* Home's shortcut tiles stretch what's in them to the cover's size. */
+.shortcut-art > .press { width: 16px !important; height: 16px !important; border-radius: 50% !important; right: 3px; bottom: 3px; }
+.press-wrap:not(.wide) .press { right: -4px; bottom: -4px; }
+.header-cover-wrap .press { right: 10px; bottom: 10px; }
+.press-1 { --pe: #0c0b0c; --pc: conic-gradient(from 20deg, #2b2a2b, #6a686a 12%, #2b2a2b 25% 45%, #121112 60%, #2b2a2b 72%, #6a686a 85%, #2b2a2b); }
+.press-2 { --pe: #5a2c13; --pc: conic-gradient(from 20deg, #b4683a, #f2b48c 12%, #b4683a 25% 45%, #7a3f1e 60%, #b4683a 72%, #f2b48c 85%, #b4683a); }
+.press-3 { --pe: #6f6552; --pc: conic-gradient(from 20deg, #cbbfa6, #f7f0e0 12%, #cbbfa6 25% 45%, #968a72 60%, #cbbfa6 72%, #f7f0e0 85%, #cbbfa6); }
+.press-4 { --pe: #565c64; --pc: conic-gradient(from 20deg, #aeb4bb, #ffffff 12%, #aeb4bb 25% 45%, #747b84 60%, #aeb4bb 72%, #ffffff 85%, #aeb4bb); }
+.press-5 { --pe: #7a530a; --pc: conic-gradient(from 20deg, #e0a92e, #fff0a8 12%, #e0a92e 25% 45%, #a06f10 60%, #e0a92e 72%, #fff0a8 85%, #e0a92e); }
+.press-6 { --pe: #874646; --pc: conic-gradient(from 20deg, #e29a94, #ffe0da 12%, #e29a94 25% 45%, #ad5f5e 60%, #e29a94 72%, #ffe0da 85%, #e29a94); }
+.press-7 { --pe: #0a2060; --pc: conic-gradient(from 20deg, #2456c8, #8db4ff 12%, #2456c8 25% 45%, #0f2c7c 60%, #2456c8 72%, #8db4ff 85%, #2456c8); }
+.press-8 { --pe: #3f8aa8; --pc: conic-gradient(from 20deg, #a9e4f5, #ffffff 12%, #a9e4f5 25% 45%, #5fb0cf 60%, #a9e4f5 72%, #ffffff 85%, #a9e4f5); }
+.press-9 { --pe: #04442a; --pc: conic-gradient(from 20deg, #129a5e, #7ff0bb 12%, #129a5e 25% 45%, #065a35 60%, #129a5e 72%, #7ff0bb 85%, #129a5e); }
+.press-10 { --pe: #5c0416; --pc: conic-gradient(from 20deg, #cf1739, #ff8fa0 12%, #cf1739 25% 45%, #7c0720 60%, #cf1739 72%, #ff8fa0 85%, #cf1739); }
+/* Platinum: holographic, always on the move. */
+.press-11 { --pe: #8f93a8; --pc: linear-gradient(115deg, #ff9ed2, #ffe9a3, #a5ffcf, #9fd6ff, #d3a9ff, #ff9ed2, #ffe9a3, #a5ffcf); background-size: 400% 400%; animation: pressIn 0.4s cubic-bezier(0.3, 1.6, 0.5, 1), holo 5s linear infinite; }
+@keyframes holo { from { background-position: 0% 0%; } to { background-position: 100% 100%; } }
+/* The whole record is that picture, grooves included (colored vinyl is see-through). */
+
+/* ------------------------------------------------------------ about a pressing */
+.prs-top { display: flex; align-items: center; gap: 22px; }
+.prs-top .press, .prs-tier .press { position: relative; inset: auto; right: auto; bottom: auto; cursor: default; flex-shrink: 0; }
+.prs-top .press { animation: prsTurn 9s linear infinite; }
+.prs-top .press:hover, .prs-tier .press:hover { scale: none; filter: none; }
+.prs-top .press-11 { animation: prsTurn 9s linear infinite, holo 5s linear infinite; }
+@keyframes prsTurn { to { transform: rotate(360deg); } }
+.prs-top canvas { width: 132px; height: 132px; border-radius: 50%; flex-shrink: 0; animation: prsTurn 9s linear infinite; }
+.prs-disc { position: relative; flex-shrink: 0; width: 132px; height: 132px; }
+.prs-disc > * { animation: pressIn 0.5s cubic-bezier(0.2, 1.3, 0.4, 1) backwards; }
+.prs-top .prs-disc canvas { animation: pressIn 0.5s cubic-bezier(0.2, 1.3, 0.4, 1) backwards, prsTurn 9s 0.5s linear infinite; }
+.prs-disc img, .prs-disc .cover { position: absolute; inset: 34%; width: 32% !important; height: 32% !important; min-width: 0 !important; border-radius: 50% !important; object-fit: cover; }
+.prs-none { width: 92px; height: 92px; border-radius: 50%; border: 2px dashed rgba(var(--ink), 0.25); flex-shrink: 0; }
+.prs-what { flex: 1; min-width: 0; }
+.prs-what h3 { font-size: 24px; font-weight: 800; margin: 0 0 2px; }
+.prs-what p { margin: 0; color: var(--muted); }
+.prs-bar { height: 10px; border-radius: 5px; background: rgba(var(--ink), 0.12); overflow: hidden; margin: 14px 0 7px; }
+.prs-bar i { display: block; height: 100%; border-radius: 5px; background: var(--accent); transform-origin: 0 50%; animation: prsFill 0.8s 0.1s cubic-bezier(0.2, 0.9, 0.3, 1) backwards; }
+@keyframes prsFill { from { transform: scaleX(0); } }
+.prs-bar + div { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
+.prs-look { margin: 22px 0 0; padding: 14px 18px 12px; border-radius: 10px; background: rgba(var(--ink), 0.06); animation: gridIn 0.35s 0.12s ease-out backwards; }
+.prs-look-text { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; animation: lyricsIn 0.2s ease-out; }
+.prs-look-text span { color: var(--muted); font-size: 13px; }
+.prs-look .range { width: 100%; height: 16px; margin: 0; display: block; }
+.prs-stops { position: relative; height: 30px; margin-top: 6px; }
+.prs-stops button { position: absolute; top: 0; width: 28px; height: 28px; translate: -50% 0; display: grid; place-items: center; border-radius: 50%; opacity: 0.55; transition: opacity 0.15s, transform 0.22s cubic-bezier(0.3, 1.5, 0.5, 1); }
+.prs-stops button:hover { opacity: 0.9; }
+.prs-stops button.on { opacity: 1; transform: scale(1.3); }
+.prs-stops .press { position: relative; inset: auto; right: auto; bottom: auto; animation: none; cursor: pointer; pointer-events: none; }
+.prs-black { width: 18px; height: 18px; border-radius: 50%; background: radial-gradient(circle, #777 0 14%, #1a1a1a 16% 34%, #0b0b0b 36%); box-shadow: 0 0 0 1px rgba(var(--ink), 0.25); }
+.rv-look { animation: pressIn 0.4s cubic-bezier(0.2, 1.3, 0.4, 1) backwards; }
+.prs-tiers { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 14px 6px; margin: 24px 0 18px; }
+.prs-tier { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 13px; text-align: center; animation: gridIn 0.3s calc(var(--i) * 30ms) ease-out backwards; }
+.prs-tier small { color: var(--muted); }
+.prs-tier.locked .press { opacity: 0.35; filter: grayscale(0.6); }
+.prs-tier.now span { font-weight: 800; }
+@media (prefers-reduced-motion: reduce) { .press, .prs-top .press, .prs-top canvas, .prs-bar i, .prs-tier { animation: none; } }
+
+.np-cover-btn .press { right: -5px; bottom: -5px; }

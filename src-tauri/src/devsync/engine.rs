@@ -18,8 +18,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use iroh::address_lookup::memory::MemoryLookup;
 use iroh::endpoint::{presets, AfterHandshakeOutcome, Connection, EndpointHooks, Side};
-use iroh::{Endpoint, NetReportConfig, PublicKey, RelayMode, SecretKey, TransportAddr};
+use iroh::{Endpoint, EndpointAddr, NetReportConfig, PublicKey, RelayMode, SecretKey, TransportAddr};
 use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -124,6 +125,18 @@ fn same_v6_network(v6: std::net::Ipv6Addr) -> bool {
     }
     let s = v6.segments();
     g.1.iter().any(|p| p == &[s[0], s[1], s[2], s[3]])
+}
+
+/// Connections can start out through a relay and move to the local network a moment later.
+async fn settle_on_lan(conn: &Connection, wait: Duration) -> bool {
+    let until = Instant::now() + wait;
+    while Instant::now() < until && conn.close_reason().is_none() {
+        if conn_is_lan(conn) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    conn_is_lan(conn)
 }
 
 /// True only when every path the connection is using goes straight over the local network.
@@ -252,6 +265,16 @@ struct PeerState {
     in_flight: bool,
 }
 
+/// How often a device known only by a direct connection is checked again, and after a miss.
+const DIRECT_CHECK: Duration = Duration::from_secs(120);
+const DIRECT_RETRY: Duration = Duration::from_secs(20);
+
+/// A member that was connected to straight over the local network.
+struct Direct {
+    check_at: Instant,
+    misses: u32,
+}
+
 #[derive(Default)]
 struct Pairing {
     open_until: Option<Instant>,
@@ -280,6 +303,12 @@ pub struct Engine {
     open_play: Mutex<Option<OpenPlay>>,
     /// Members seen on the local network (mDNS), with when.
     lan_seen: Mutex<HashMap<String, Instant>>,
+    /// Members connected to directly over the local network. A firewall or a missing permission
+    /// can keep one side from hearing the other's announcements, so this counts as being on the
+    /// same network too.
+    direct: Mutex<HashMap<String, Direct>>,
+    /// Their addresses, so this side can also start a connection.
+    lan_addrs: MemoryLookup,
     wake: Notify,
     dirty: AtomicBool,
     last_change: Mutex<Option<Instant>>,
@@ -321,6 +350,8 @@ impl Engine {
             pairing: Mutex::new(Pairing::default()),
             open_play: Mutex::new(None),
             lan_seen: Mutex::new(HashMap::new()),
+            direct: Mutex::new(HashMap::new()),
+            lan_addrs: MemoryLookup::new(),
             wake: Notify::new(),
             dirty: AtomicBool::new(false),
             last_change: Mutex::new(None),
@@ -710,6 +741,7 @@ impl Engine {
         let in_group = s.is_member(&me) && !s.other_members().is_empty();
         let peers = self.peers.lock().unwrap();
         let lan = self.lan_seen.lock().unwrap();
+        let direct = self.direct.lock().unwrap();
         let mut members: Vec<MemberInfo> = s
             .members()
             .into_iter()
@@ -717,7 +749,7 @@ impl Engine {
                 name: s.get(&format!("mb:{id}"), "name").and_then(|v| v.as_str()).unwrap_or("Device").to_string(),
                 me: id == me,
                 last_sync: peers.get(&id).and_then(|p| p.last_ok_ms),
-                nearby: lan.contains_key(&id),
+                nearby: lan.contains_key(&id) || direct.contains_key(&id),
                 id,
             })
             .collect();
@@ -822,6 +854,7 @@ impl Engine {
                 self.switch(want).await;
             }
             self.expire_pairing();
+            self.check_direct();
             tokio::time::sleep(Duration::from_secs(3)).await;
         }
     }
@@ -844,6 +877,7 @@ impl Engine {
             old.ep.close().await;
         }
         *self.mode.lock().unwrap() = Mode::Off;
+        self.direct.lock().unwrap().clear(); // noted again by the syncs that follow
         if want != Mode::Off {
             match self.bring_up(want).await {
                 Ok(n) => {
@@ -884,6 +918,9 @@ impl Engine {
             .map_err(|e| e.to_string())?;
         if self.pairing.lock().unwrap().open_until.map(|u| u > Instant::now()).unwrap_or(false) {
             ep.set_user_data_for_address_lookup(PAIRING_MARK.parse().ok());
+        }
+        if let Ok(lookup) = ep.address_lookup() {
+            lookup.add(self.lan_addrs.clone());
         }
         let mut tasks = Vec::new();
         // Local network discovery (also how paired devices find each other without internet).
@@ -930,6 +967,13 @@ impl Engine {
                     // A device came back on the network: if it was being retried, try now.
                     let mut peers = self.peers.lock().unwrap();
                     let p = peers.entry(id).or_default();
+                    // Sync once when it first shows up, so it learns that this device is here too
+                    // (it may not be able to hear this one's announcements).
+                    let greet = first && !p.last_session.is_some_and(|t| t.elapsed() < Duration::from_secs(60));
+                    if greet {
+                        p.needs_pull = true;
+                        self.wake.notify_one();
+                    }
                     if p.retry_at.is_some() {
                         p.retry_at = None;
                         p.backoff_step = p.backoff_step.saturating_sub(1);
@@ -945,6 +989,94 @@ impl Engine {
                 }
             }
         }
+    }
+
+    /// Watches a connection for a moment: if it goes straight over the local network, the other
+    /// device is on this network, whether or not its announcements are heard here.
+    fn note_direct(self: &Arc<Self>, peer: &str, conn: &Connection) {
+        if !self.state.lock().unwrap().is_member(peer) {
+            return;
+        }
+        let (eng, peer, conn) = (self.clone(), peer.to_string(), conn.clone());
+        tokio::spawn(async move {
+            for _ in 0..50 {
+                if conn_is_lan(&conn) {
+                    eng.saw_direct(&peer, &conn);
+                    return;
+                }
+                if conn.close_reason().is_some() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        });
+    }
+
+    fn saw_direct(&self, peer: &str, conn: &Connection) {
+        let addrs: Vec<TransportAddr> = conn
+            .paths()
+            .iter()
+            .filter(|p| p.is_selected())
+            .filter_map(|p| match p.remote_addr() {
+                TransportAddr::Ip(sa) if is_lan_ip(sa.ip()) => Some(TransportAddr::Ip(*sa)),
+                _ => None,
+            })
+            .collect();
+        if let (Ok(id), false) = (peer.parse::<PublicKey>(), addrs.is_empty()) {
+            self.lan_addrs.set_endpoint_info(EndpointAddr::from_parts(id, addrs));
+        }
+        let d = Direct { check_at: Instant::now() + DIRECT_CHECK, misses: 0 };
+        if self.direct.lock().unwrap().insert(peer.to_string(), d).is_none() {
+            self.emit_status();
+        }
+    }
+
+    /// Devices known only by a direct connection don't say goodbye: look now and then whether
+    /// they're still there.
+    fn check_direct(self: &Arc<Self>) {
+        let now = Instant::now();
+        let due: Vec<String> = {
+            let heard = self.lan_seen.lock().unwrap();
+            let mut direct = self.direct.lock().unwrap();
+            direct
+                .iter_mut()
+                .filter(|(id, d)| d.check_at <= now && !heard.contains_key(*id))
+                .map(|(id, d)| {
+                    d.check_at = now + DIRECT_CHECK; // not again while this check runs
+                    id.clone()
+                })
+                .collect()
+        };
+        for peer in due {
+            let eng = self.clone();
+            tokio::spawn(async move {
+                if eng.reach_direct(&peer).await {
+                    return;
+                }
+                let gone = {
+                    let mut direct = eng.direct.lock().unwrap();
+                    let Some(d) = direct.get_mut(&peer) else { return };
+                    d.misses += 1;
+                    d.check_at = Instant::now() + DIRECT_RETRY;
+                    d.misses >= 3 && direct.remove(&peer).is_some()
+                };
+                if gone {
+                    eng.emit_status();
+                }
+            });
+        }
+    }
+
+    async fn reach_direct(self: &Arc<Self>, peer: &str) -> bool {
+        let (Some(ep), Ok(id)) = (self.endpoint().await, peer.parse::<PublicKey>()) else { return false };
+        let Ok(Ok(conn)) = tokio::time::timeout(CONNECT_TIMEOUT, ep.connect(id, ALPN_SYNC)).await else { return false };
+        let lan = settle_on_lan(&conn, Duration::from_secs(5)).await;
+        if lan {
+            self.saw_direct(peer, &conn);
+        }
+        self.count_usage(&conn);
+        conn.close(0u32.into(), b"done");
+        lan
     }
 
     pub async fn endpoint(&self) -> Option<Endpoint> {
@@ -1090,6 +1222,7 @@ impl Engine {
             .await
             .map_err(|_| "timed out".to_string())?
             .map_err(|e| e.to_string())?;
+        self.note_direct(peer, &conn);
         let res = async {
             let (mut w, mut r) = conn.open_bi().await.map_err(|e| e.to_string())?;
             tokio::time::timeout(STEP_TIMEOUT * 3, self.session(peer, &mut r, &mut w, true))
@@ -1098,6 +1231,9 @@ impl Engine {
                 .map_err(|e| e.to_string())
         }
         .await;
+        // Long enough for both sides to notice they share a network.
+        settle_on_lan(&conn, Duration::from_secs(2)).await;
+        tokio::time::sleep(Duration::from_millis(400)).await;
         self.count_usage(&conn);
         conn.close(0u32.into(), b"done");
         res
@@ -1105,6 +1241,7 @@ impl Engine {
 
     async fn serve_sync(self: Arc<Self>, conn: Connection) {
         let peer = conn.remote_id().to_string();
+        self.note_direct(&peer, &conn);
         let Ok((mut w, mut r)) = conn.accept_bi().await else { return };
         let removed = self.state.lock().unwrap().was_removed(&peer);
         if removed {

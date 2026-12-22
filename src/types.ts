@@ -98,6 +98,9 @@ export interface Track {
   lyricsOffset?: number;
   /** Lyrics the user picked for this song: their id on LRCLIB. Unset: found automatically. */
   lyricsPick?: number;
+  /** The pressing its record is drawn as, when the user picked an earlier one: 0 for plain black, or a
+   *  tier (see pressing.ts). Unset: the newest, which keeps changing. Synced. */
+  vinyl?: number;
   /** Measured loudness in dB (for Normalize volume). */
   loudness?: number;
   /** Came from another of your devices: never downloaded automatically, only on click. */
@@ -205,6 +208,8 @@ export interface Library {
   aliases?: Record<string, string>;
   /** How worn each playlist and album is (see wear.ts). Synced between devices. */
   wear?: Record<string, WearRecord>;
+  /** This device's plays from before wear was counted have been added to `wear` (once). */
+  oldPlays?: boolean;
   /** Mixtapes made on this device (see mixtapes.ts). */
   mixtapes?: Mixtape[];
 }
@@ -217,6 +222,8 @@ export interface WearRecord {
   n: Record<string, number>;
   /** The total when each part was last repaired. Wear is what was played since. */
   rep: Partial<Record<WearPart, number>>;
+  /** Plays that don't wear the cover (from before wear was counted, or with it off), counted like `n`. */
+  o?: Record<string, number>;
   /** When it was last played or brushed clean of cobwebs (see dust.ts). */
   d?: number;
   /** Cobwebs from before it was last played (0..1, and when): they stay until brushed off. Not synced. */
@@ -326,9 +333,13 @@ export interface Settings {
   flattenFolders: boolean;
   /** Display size (zoom), 0.5 to 2. Ctrl +, Ctrl - and Ctrl 0 change it too. */
   uiScale: number;
-  /** Playlist and album covers wear with listening (see wear.ts). */
-  wear: boolean;
-  /** Playlists and albums nobody plays gather cobwebs (see dust.ts). */
+  /** Installed plugins that are switched off (see plugins.ts). */
+  pluginsOff?: string[];
+  /** The question which features to get back as plugins was shown. */
+  pluginsOffered?: boolean;
+  /** The question about the Japanese dictionary was shown. */
+  dictionaryOffered?: boolean;
+  /** Playlists and albums nobody plays gather cobwebs (part of the Cover Wear plugin). */
   dust: boolean;
   /** Fetch lyrics of downloaded songs in the background, so songs can be found by a line from them. */
   lyricsSearch: boolean;
@@ -420,6 +431,10 @@ export type View =
   | { kind: "lyrics" }
   | { kind: "mood"; ask?: boolean }
   | { kind: "mixtapes" }
+  /** A page a custom plugin added. */
+  | { kind: "plugin"; id: string; page: string }
+  /** A row of the Home page, all of it. */
+  | { kind: "shelf"; id: "made" | "enjoyed" | "jump" }
   | { kind: "mixtape"; id: string }
   | { kind: "profile" }
   | { kind: "settings" };

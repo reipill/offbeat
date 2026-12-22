@@ -1,0 +1,69 @@
+/* ------------------------------------------------------------ mixtapes */
+.tapes-view, .tape-view { padding: 72px 32px 40px; }
+.tapes-head, .tape-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
+.tapes-head h1 { font-size: 40px; font-weight: 900; letter-spacing: -0.03em; }
+.tapes-shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 24px; }
+.tape-card { text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 12px; border-radius: 10px; transition: background 0.2s; }
+.tape-card:hover { background: var(--panel-2); }
+.tape-card .tape-canvas { margin-bottom: 8px; transition: transform 0.25s cubic-bezier(0.3, 1.6, 0.5, 1); }
+.tape-card:hover .tape-canvas { transform: rotate(-2deg) scale(1.03); }
+.tape-card strong { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tape-card span { color: var(--muted); font-size: 13px; }
+.tape-canvas { width: 100%; aspect-ratio: 1000 / 640; display: block; border-radius: 2.4% / 3.8%; box-shadow: 0 14px 26px rgba(0, 0, 0, 0.45); }
+.tape-name { flex: 1; min-width: 0; font: inherit; font-size: 36px; font-weight: 900; letter-spacing: -0.03em; color: var(--text); background: none; border: 0; border-bottom: 2px solid transparent; outline: none; padding: 2px 0; }
+.tape-name:hover, .tape-name:focus { border-color: rgba(var(--ink), 0.25); }
+.tape-top-actions { display: flex; align-items: center; gap: 14px; }
+.tape-desk { display: flex; gap: 28px; align-items: flex-start; flex-wrap: wrap; margin-bottom: 28px; }
+.tape-box { position: relative; flex: 1 1 380px; max-width: 640px; }
+.tape-write { position: absolute; cursor: crosshair; touch-action: none; border-radius: 8px; display: grid; place-items: center; }
+.tape-write:hover { box-shadow: 0 0 0 2px rgba(60, 90, 160, 0.25); }
+.tape-write span { color: rgba(40, 50, 90, 0.4); font-weight: 700; pointer-events: none; }
+.tape-stickers { position: absolute; inset: 0; }
+.tape-tools { width: 230px; display: flex; flex-direction: column; gap: 14px; }
+.tape-tools > .btn { align-self: flex-start; }
+.tape-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.pen-dot { width: 26px; height: 26px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25); transition: transform 0.12s; }
+.pen-dot.square { border-radius: 7px; width: 21px; height: 21px; }
+.pen-dot:hover { transform: scale(1.12); }
+.pen-dot.on { outline: 2px solid var(--text); outline-offset: 2px; }
+.tape-range { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
+.tape-range input { flex: 1; min-width: 0; accent-color: var(--accent); }
+.tape-range .select { flex: 1; min-width: 0; padding: 6px 8px; }
+.tape-sticker-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; max-height: 190px; overflow-y: auto; }
+.tape-sticker-grid .sticker-pick, .tape-sticker-grid .sticker-import { height: 42px; border-radius: 8px; }
+.tape-sticker-grid img { max-width: 34px; max-height: 34px; }
+.tape-sticker-grid .sticker-del { width: 18px; height: 18px; }
+/* Painted on a canvas underneath; these are only there to be grabbed. */
+.tape-stickers .sticker, .sticker.painted { filter: none; }
+.tape-stickers .sticker > img, .sticker.painted > img { opacity: 0; animation: none !important; }
+.sticker-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.sticker-peeling { position: fixed; left: 0; top: 0; z-index: 145; pointer-events: none; will-change: transform, opacity; }
+.sticker-ghost img.away { transition: transform 0.15s ease-in, opacity 0.15s ease-in; transform: rotate(var(--rot)) scale(0.35); opacity: 0; animation: none; }
+.tape-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+@container (max-width: 700px) { .tape-sides { grid-template-columns: 1fr; } }
+.tape-side { min-width: 0; }
+.tape-side.over { margin-top: 20px; opacity: 0.7; }
+.tape-side-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.tape-side-head strong { font-size: 18px; }
+.tape-side-head span { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.tape-meter { height: 6px; border-radius: 3px; background: rgba(var(--ink), 0.12); overflow: hidden; margin-bottom: 8px; }
+.tape-meter i { display: block; height: 100%; border-radius: 3px; transition: width 0.25s; }
+.tape-song { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border-radius: 6px; text-align: left; cursor: grab; }
+.tape-song.add { cursor: pointer; }
+.tape-song:hover { background: rgba(var(--ink), 0.08); }
+.tape-song.on strong { color: var(--accent); }
+.tape-song.dragging { opacity: 0.4; }
+.tape-song > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.tape-song strong, .tape-song span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tape-song strong { font-size: 14px; font-weight: 600; }
+.tape-song span, .tape-song time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.tape-none { color: var(--muted); font-size: 13px; padding: 8px; }
+.tape-add { margin-top: 24px; max-width: 560px; }
+.tape-add .table-filter { width: 100%; }
+.video-opts { display: flex; flex-direction: column; gap: 16px; }
+.video-opts.busy > *:not(.tape-meter) { opacity: 0.5; pointer-events: none; }
+.shape-picks { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.shape-picks button { height: 120px; border-radius: 10px; background: rgba(var(--ink), 0.06); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; font-weight: 600; border: 2px solid transparent; }
+.shape-picks button.on { border-color: var(--accent); }
+.shape-picks i { background: rgba(var(--ink), 0.35); border-radius: 4px; }
+.shape-picks i.wide { width: 80px; height: 45px; } .shape-picks i.tall { width: 34px; height: 60px; }

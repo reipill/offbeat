@@ -40,6 +40,8 @@ export type Dialog =
   | { kind: "edit"; trackId: string }
   | { kind: "match"; trackId: string }
   | { kind: "lyrics"; trackId: string }
+  | { kind: "plugins" }
+  | { kind: "pressing"; song?: string; target?: string; name: string }
   | { kind: "video"; trackId: string }
   | { kind: "videoClips"; trackId: string }
   | { kind: "editPlaylist"; playlistId: string }
@@ -210,7 +212,6 @@ export const defaultSettings: Settings = {
   profileTourDone: false,
   coverTheme: false,
   leatherTexture: true,
-  wear: true,
   dust: true,
   lyricsSearch: true,
   snoozed: {},

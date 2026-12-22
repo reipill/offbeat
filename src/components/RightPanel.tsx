@@ -1,4 +1,5 @@
-import { SongBadge } from "./Pressing";
+import { SongBadge } from "./Plugged";
+import { libraryAlbums } from "../albums";
 import { watchVideo } from "../musicVideo";
 import { showsVideo } from "../sound";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -27,7 +28,11 @@ function contextName(contextId: string | null, playlists: { id: string; name: st
   if (contextId === "mood") return get().mood?.text || "Your mood";
   if (contextId.startsWith("tape:")) return get().library.mixtapes?.find((m) => m.id === contextId.slice(5))?.name ?? "Mixtape";
   if (contextId.startsWith("mix:")) return `Daily Mix ${String(Number(contextId.slice(4)) + 1).padStart(2, "0")}`;
-  if (contextId.startsWith("album:")) return "Album";
+  if (contextId.startsWith("album:")) {
+    const key = contextId.slice(6);
+    const { library } = get();
+    return library.savedAlbums?.find((a) => a.key === key)?.name ?? libraryAlbums(library).get(key)?.name ?? "Album";
+  }
   return playlists.find((p) => p.id === contextId)?.name ?? "Now playing";
 }
 

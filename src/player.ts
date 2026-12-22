@@ -189,6 +189,7 @@ async function load(index: number, fadeSec = 0, opts: LoadOpts = {}) {
   flushListen();
   setupGraph();
   const token = ++loadToken;
+  jumped = null;
   addedCount = 0;
   addedAfter = index;
   lastTime = 0;
@@ -308,7 +309,8 @@ export async function soundChanged(id: string) {
       if (token !== loadToken || el !== audio) return;
       switching = null;
       const to = Math.min(pos, Math.max(0, el.duration - 1));
-      if (to > 0.3) el.currentTime = to;
+      jumped = null;
+      if (to > 0.3) (el.currentTime = to), noteJump(el, to);
       setElementGain(el, 1);
       if (was) el.play().catch(() => {});
     },
@@ -415,7 +417,8 @@ export function setToggleHook(fn: (() => boolean) | null) {
 
 export function toggle() {
   if (toggleHook?.()) return;
-  if (!audio.src) return;
+  // Nothing playing yet: the whole library, shuffled.
+  if (!audio.src || !currentTrackId()) return playListShuffled("all", Object.keys(get().library.tracks));
   if (audio.paused) {
     setupGraph();
     resumeNow();
@@ -440,6 +443,19 @@ let pausedAt: { el: HTMLAudioElement; pos: number } | null = null;
 let resumeId = 0;
 /** The resumeNow call in charge of the sound right now. */
 let gating = -1;
+
+/** The last jump: where it went, and when. */
+let jumped: { el: HTMLAudioElement; to: number; at: number } | null = null;
+const noteJump = (el: HTMLAudioElement, to: number) => (jumped = { el, to, at: performance.now() });
+/**
+ * Right after a jump, Linux's player can say it's at the end of the song, or that the song is over,
+ * when it isn't. True when it can't really have got that far yet.
+ */
+function tooSoon(el: HTMLAudioElement, pos: number): boolean {
+  if (!IS_LINUX || jumped?.el !== el) return false;
+  const since = (performance.now() - jumped.at) / 1000;
+  return since < 12 && pos > jumped.to + since * Math.max(1, el.playbackRate) + 2.5;
+}
 
 /** The position the listener is hearing (the player itself can be up to a second ahead). */
 function heardPosition(el: HTMLAudioElement): number {
@@ -509,6 +525,7 @@ async function resumeNow(fade = 0.06, onSound?: () => void): Promise<boolean> {
     }
     lastTime = from;
     if (Math.abs(el.currentTime - from) > 0.01 || attempt === 0) el.currentTime = from;
+    noteJump(el, from);
     el.play().catch(() => {});
     if (await moving(el, from, 900 + attempt * 1500, stopped)) {
       if (stopped()) return false;
@@ -530,7 +547,7 @@ function moving(el: HTMLAudioElement, from: number, ms: number, stopped: () => b
   return new Promise((resolve) => {
     const t0 = performance.now();
     const id = window.setInterval(() => {
-      const ok = !el.paused && !el.seeking && el.currentTime > from + 0.02;
+      const ok = !el.paused && !el.ended && !el.seeking && el.currentTime > from + 0.02 && !tooSoon(el, el.currentTime);
       if (!ok && !stopped() && performance.now() - t0 < ms) return;
       window.clearInterval(id);
       resolve(ok);
@@ -600,7 +617,7 @@ async function djSwitch(target: number | "restart", kind: "skip" | "end") {
   if (djBusy) {
     // Pressed again mid-effect: just go, quickly.
     djBusy = false;
-    if (target === "restart") (el.currentTime = 0), tapeIn(el, () => my === djToken);
+    if (target === "restart") (el.currentTime = 0), noteJump(el, 0), tapeIn(el, () => my === djToken);
     else load(target, 0, { tapeIn: true });
     return;
   }
@@ -615,6 +632,7 @@ async function djSwitch(target: number | "restart", kind: "skip" | "end") {
     if (target === "restart") {
       resetRate();
       el.currentTime = 0;
+      noteJump(el, 0);
       lastTime = 0;
       el.play().catch(() => {});
       tapeIn(el, () => my === djToken);
@@ -649,6 +667,7 @@ async function djSeek(sec: number) {
     setElementGain(el, 0);
     const gate = ++seekGate;
     el.currentTime = sec;
+    noteJump(el, sec);
     lastTime = sec;
     if (IS_LINUX) watchSeekStall(el, sec, gate);
     await landed(el, sec);
@@ -728,6 +747,7 @@ export function next(auto = false) {
   if (auto && repeat === "one") {
     if (dj) return void djSwitch("restart", "skip");
     audio.currentTime = 0;
+    noteJump(audio, 0);
     audio.play().catch(() => {});
     return;
   }
@@ -767,6 +787,7 @@ function gatedSeek(el: HTMLAudioElement, sec: number) {
   const gate = graphReady() && !el.paused;
   if (gate) setElementGain(el, 0);
   el.currentTime = sec;
+  noteJump(el, sec);
   if (!gate) return;
   let done = false;
   const open = () => {
@@ -808,7 +829,7 @@ function watchSeekStall(el: HTMLAudioElement, sec: number, my: number) {
     last = now;
     if (still < 3) return void window.setTimeout(check, 500);
     const at = now > sec ? now : sec;
-    el.addEventListener("loadedmetadata", () => my === seekGate && (el.currentTime = at), { once: true });
+    el.addEventListener("loadedmetadata", () => my === seekGate && ((el.currentTime = at), noteJump(el, at)), { once: true });
     el.load();
     el.play().catch(() => {});
   };
@@ -955,6 +976,8 @@ function maybeCrossfade() {
   if (repeat === "one") return;
   if (st.crossfadeSkipAlbums && contextId?.startsWith("album:")) return;
   if (audio.paused || audio.playbackRate !== 1) return;
+  // Still getting going after a jump, or not where it says it is.
+  if (pausedAt?.el === audio || tooSoon(audio, audio.currentTime)) return;
   const d = audio.duration;
   if (!Number.isFinite(d) || d < 20) return;
   const len = Math.min(Math.max(1, st.crossfadeSec), d / 4);
@@ -1064,6 +1087,8 @@ export function initPlayer() {
           wearListen(id, ms);
         }
       }
+      // A wrong position right after a jump isn't shown or acted on.
+      if (tooSoon(audio, now)) return;
       lastTime = now;
       patch({ position: now });
       maybeCrossfade();
@@ -1078,7 +1103,26 @@ export function initPlayer() {
         patchTrack(id!, { fileDurationMs: Math.round(audio.duration * 1000) });
       }
     });
-    el.addEventListener("ended", () => el === audio && !djBusy && next(true));
+    el.addEventListener("ended", () => {
+      if (el !== audio || djBusy) return;
+      const d = Number.isFinite(el.duration) ? el.duration : get().player.duration;
+      if (tooSoon(el, d)) {
+        // Not over at all: resumeNow tries again by itself; otherwise the song is loaded afresh at that spot.
+        if (pausedAt?.el === el) return;
+        const to = jumped!.to;
+        const my = loadToken;
+        console.warn("The song ended right after a jump; picking it up again at", to);
+        el.addEventListener("loadedmetadata", () => {
+          if (my !== loadToken || el !== audio) return;
+          el.currentTime = to;
+          noteJump(el, to);
+        }, { once: true });
+        el.load();
+        el.play().catch(() => {});
+        return;
+      }
+      next(true);
+    });
     el.addEventListener("error", () => {
       if (el !== audio || !el.getAttribute("src")) return;
       console.warn("Playback error", el.error?.code, el.error?.message);
@@ -1090,7 +1134,7 @@ export function initPlayer() {
         const at = lastTime;
         window.setTimeout(() => {
           if (my !== loadToken || el !== audio || !el.getAttribute("src")) return;
-          if (at > 0.5) el.addEventListener("loadedmetadata", () => my === loadToken && (el.currentTime = at), { once: true });
+          if (at > 0.5) el.addEventListener("loadedmetadata", () => my === loadToken && ((el.currentTime = at), noteJump(el, at)), { once: true });
           el.load();
           el.play().catch(() => {});
         }, 700);
@@ -1145,7 +1189,7 @@ export function initPlayer() {
       if (IS_LINUX && ++nudges >= 2) {
         nudges = 0;
         const my = loadToken;
-        el.addEventListener("loadedmetadata", () => my === loadToken && el === audio && (el.currentTime = good), { once: true });
+        el.addEventListener("loadedmetadata", () => my === loadToken && el === audio && ((el.currentTime = good), noteJump(el, good)), { once: true });
         lastTime = good;
         el.load();
         el.play().catch(() => {});

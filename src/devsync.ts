@@ -3,6 +3,7 @@
 //
 // The Rust side decides what actually changed, when to talk to other devices and what to
 // send; this file never touches the network.
+import { claim } from "./wear";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { effectiveMeta, fileStem, uid } from "./meta";
@@ -218,6 +219,7 @@ function trackRecord(t: Track): Fields {
     rt: orNull(t.rating),
     lo: orNull(t.lyricsOffset),
     lp: orNull(t.lyricsPick),
+    vl: orNull(t.vinyl),
     mt: t.match?.manual ? t.match : null,
     bpm: t.bpmManual && t.bpm ? t.bpm : null,
     fv: orNull(t.fileVer),
@@ -283,6 +285,10 @@ function project(lib: Library): { records: Records; skip: string[]; positions: M
       const f = device === "here" ? (me ? wearField(me) : null) : wearField(device);
       if (f) rec[f] = ((rec[f] as number) ?? 0) + n;
     }
+    for (const [device, n] of Object.entries(w.o ?? {})) {
+      const f = device === "here" ? (me ? wearField(me) : null) : wearField(device);
+      if (f) rec[`o${f.slice(1)}`] = ((rec[`o${f.slice(1)}`] as number) ?? 0) + n;
+    }
     for (const part of WEAR_PARTS) if (w.rep[part]) rec[`r:${part}`] = w.rep[part];
     // When it was last played or dusted off, on any device.
     if (w.d) rec["r:d"] = w.d;
@@ -295,18 +301,16 @@ function project(lib: Library): { records: Records; skip: string[]; positions: M
 /** Another device's wear added to this one's: the highest count seen from each device wins. */
 function mergeWear(cur: WearRecord | undefined, f: Fields): WearRecord {
   const me = get().sync?.me;
-  const out: WearRecord = { n: { ...cur?.n }, rep: { ...cur?.rep }, d: cur?.d, w: cur?.w };
-  if (me && out.n.here) {
-    out.n[me] = (out.n[me] ?? 0) + out.n.here;
-    delete out.n.here;
-  }
+  const o = claim(cur?.o, me);
+  const out: WearRecord = { n: claim(cur?.n, me), o, rep: { ...cur?.rep }, d: cur?.d, w: cur?.w };
   for (const [name, v] of Object.entries(f)) {
     const n = num(v);
     if (n === undefined || n < 0) continue;
-    if (name.startsWith("n:")) {
+    if (name.startsWith("n:") || name.startsWith("o:")) {
+      const to = name[0] === "n" ? out.n : o;
       const short = name.slice(2);
-      const device = Object.keys(out.n).find((d) => d.startsWith(short)) ?? (me?.startsWith(short) ? me : short);
-      out.n[device] = Math.max(out.n[device] ?? 0, n);
+      const device = Object.keys(to).find((d) => d.startsWith(short)) ?? (me?.startsWith(short) ? me : short);
+      to[device] = Math.max(to[device] ?? 0, n);
     } else if (name === "r:d") {
       out.d = Math.max(out.d ?? 0, n);
     } else if (name.startsWith("r:")) {
@@ -394,10 +398,11 @@ async function applyRemote(recs: Records) {
     if (canonicalId(lib, id) !== id) continue;
     const cur = lib.tracks[id];
     if (!cur) {
-      lib.tracks[id] = { id, source: src, fallback: {}, overrides: ov, status: "pending", addedAt: new Date().toISOString(), fromDevice: true, rating: num(f.rt), lyricsOffset: num(f.lo), lyricsPick: num(f.lp), fileVer: str(f.fv), fileReq: str(f.rq) };
+      lib.tracks[id] = { id, source: src, fallback: {}, overrides: ov, status: "pending", addedAt: new Date().toISOString(), fromDevice: true, rating: num(f.rt), lyricsOffset: num(f.lo), lyricsPick: num(f.lp), vinyl: num(f.vl), fileVer: str(f.fv), fileReq: str(f.rq) };
       lib.tracks[id] = mergeVideoEdits(lib.tracks[id], videoEditsIn(f));
     } else {
       const next: Track = { ...cur, source: { ...cur.source, ...src, coverUrl: src.coverUrl ?? cur.source.coverUrl }, overrides: ov, rating: num(f.rt), lyricsOffset: num(f.lo), lyricsPick: num(f.lp) };
+      if ("vl" in f) next.vinyl = num(f.vl);
       if ("fv" in f) next.fileVer = str(f.fv);
       if ("rq" in f) next.fileReq = str(f.rq);
       if (num(f.bpm)) Object.assign(next, { bpm: num(f.bpm), bpmManual: true });

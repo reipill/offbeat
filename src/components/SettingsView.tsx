@@ -1,4 +1,6 @@
-import { effectiveMeta } from "../meta";
+import { PluginDevTools } from "./Plugged";
+import { PluginsSettings } from "./PluginStore";
+import { Row } from "./SettingsRow";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -12,7 +14,7 @@ import { Icon } from "../icons";
 import { ask, navigate, set, toast, updateSettings, useStore } from "../store";
 
 const navigateHome = () => navigate({ kind: "home" });
-import { forgetLookups, libraryAlbums } from "../albums";
+import { forgetLookups } from "../albums";
 import { forgetFrozenMixes } from "../mixes";
 import { refreshDiscord } from "../discord";
 import { checkForUpdates, installUpdate } from "../updater";
@@ -21,7 +23,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import type { AudioFormat, AudioQuality, Settings } from "../types";
 import { Select } from "./Select";
 import { LyricsSettings } from "./LyricsSettings";
-import { ColorWheel, Cover, Toggle } from "./common";
+import { ColorWheel, Toggle } from "./common";
 import { DevicesSettings } from "./Devices";
 import { applyTexture } from "../coverTheme";
 import { applyTheme } from "../theme";
@@ -32,10 +34,6 @@ const MOD = IS_MAC ? "Cmd" : "Ctrl";
 import { defaultSettings } from "../store";
 import { makeDevRecap, showRecapPopupNow } from "../recap";
 import type { Theme } from "../types";
-import { clearAllWear, PARTS, wearTarget, wearTotal } from "../wear";
-import { WearLayer } from "./Wear";
-import { DustLayer } from "./Dust";
-import { LIST_PLAYS, SONG_PLAYS, TIERS } from "../pressing";
 
 const PRESETS: { name: string; theme: Theme }[] = [
   { name: "Domo", theme: { primary: "#1a0f0a", secondary: "#e8302a", accent: "#ffffff" } },
@@ -50,8 +48,6 @@ function Appearance() {
   const coverTheme = useStore((s) => s.settings.coverTheme);
   const leather = useStore((s) => s.settings.leatherTexture);
   const uiScale = useStore((s) => s.settings.uiScale ?? 1);
-  const wear = useStore((s) => s.settings.wear);
-  const dust = useStore((s) => s.settings.dust);
   const [editing, setEditing] = useState<keyof Theme | null>(null);
   const change = (patch: Partial<Theme>) => {
     const next = { ...theme, ...patch };
@@ -125,12 +121,6 @@ function Appearance() {
           label="Leather binding"
         />
       </Row>
-      <Row label="Cover wear" hint="Playlist and album covers get scuffed and grimy the more you play them, and can be repaired. Off hides the wear, and playing music here stops adding to it.">
-        <Toggle checked={wear} onChange={(v) => updateSettings({ wear: v })} label="Cover wear" />
-      </Row>
-      <Row label="Cobwebs" hint="Playlists and albums you haven't played for a month start gathering cobwebs and dust bunnies. Open the playlist and move the mouse over its cover to brush them off.">
-        <Toggle checked={dust} onChange={(v) => updateSettings({ dust: v })} label="Cobwebs" />
-      </Row>
     </section>
   );
 }
@@ -159,7 +149,6 @@ function size(bytes: number) {
 function SavedData() {
   const [caches, setCaches] = useState<Record<string, { files: number; bytes: number }>>({});
   const [files, setFiles] = useState<Record<string, number>>({});
-  const wornCount = useStore((s) => Object.values(s.library.wear ?? {}).filter((r) => PARTS.some((p) => wearTotal(r) > (r.rep[p] ?? 0))).length);
   const refresh = useCallback(() => {
     api.cacheStats().then((l) => setCaches(Object.fromEntries(l.map((c) => [c.kind, c])))).catch(() => {});
     api.dataFileSizes().then((l) => setFiles(Object.fromEntries(l))).catch(() => {});
@@ -224,15 +213,6 @@ function SavedData() {
             </button>
           </div>
         ))}
-        <div className="cache-row">
-          <div className="cache-text">
-            <strong>Cover wear</strong>
-            <small>How often each playlist and album was played, for the worn look. {wornCount ? `${wornCount} cover${wornCount === 1 ? "" : "s"}` : "Empty"}</small>
-          </div>
-          <button className="btn outline small" disabled={!wornCount} onClick={() => (clearAllWear(), toast("Every cover is good as new"))}>
-            Clear
-          </button>
-        </div>
       </div>
       <div className="settings-actions">
         <button className="btn outline small" disabled={!total} onClick={clearAll}>
@@ -646,140 +626,6 @@ function DiscoverSettings() {
   );
 }
 
-/** Dev: set the wear of one cover (or all of them) by hand. Kept in memory only, never saved or synced. */
-function DevWear() {
-  const playlists = useStore((s) => s.library.playlists);
-  const library = useStore((s) => s.library);
-  const devWear = useStore((s) => s.devWear);
-  const [target, setTarget] = useState("*");
-  const albums = [...libraryAlbums(library).values()];
-  const pl = playlists.find((p) => wearTarget(p.id, library) === target);
-  const al = albums.find((a) => `a|${a.key}` === target);
-  const level = devWear[target]?.g ?? 0;
-  const setLevel = (v: number) => set((s) => ({ devWear: { ...s.devWear, [target]: Object.fromEntries(PARTS.map((p) => [p, v])) } }));
-  return (
-    <>
-      <Row label="Wear amount" hint="Overrides the real wear until the app restarts. Nothing is saved or synced.">
-        <div className="dev-wear">
-          <Select
-            label="Which cover"
-            value={target}
-            onChange={setTarget}
-            options={[{ value: "*", label: "Every cover" }, ...playlists.map((p) => ({ value: wearTarget(p.id, library)! as string, label: p.name })), ...albums.slice(0, 200).map((a) => ({ value: `a|${a.key}`, label: `${a.name} (album)` }))]}
-          />
-          <div className="dev-wear-row">
-            <span>None</span>
-            <input type="range" min={0} max={100} value={Math.round(level * 100)} onChange={(e) => setLevel(Number(e.target.value) / 100)} />
-            <span>Max</span>
-          </div>
-        </div>
-      </Row>
-      <Row label="Wear preview" hint={target === "*" ? "Pick one cover above to open it in the repair shop." : `${Math.round(level * 100)}% worn`}>
-        <div className="dev-wear-preview">
-          <span className="wear-wrap">
-            <Cover url={pl?.coverUrl ?? al?.cover} seed={pl?.id ?? al?.key ?? "dev"} size={120} crop={pl?.coverCrop} />
-            <WearLayer target={target === "*" ? "dev-preview" : target} radius={4} />
-          </span>
-          <button className="btn outline small" disabled={!pl && !al} onClick={() => set({ repair: { target, name: pl?.name ?? al!.name, cover: pl?.coverUrl ?? al?.cover, crop: pl?.coverCrop, seed: pl?.id ?? al!.key, liked: pl?.source.kind === "liked" } })}>
-            Open repair shop
-          </button>
-          <button className="btn plain small" disabled={!Object.keys(devWear).length} onClick={() => set({ devWear: {} })}>
-            Back to real wear
-          </button>
-        </div>
-      </Row>
-    </>
-  );
-}
-
-/** Dev: cobwebs on one cover (or all of them) by hand. Brushing them off on the playlist's page works as usual, but isn't saved. */
-function DevDust() {
-  const library = useStore((s) => s.library);
-  const devDust = useStore((s) => s.devDust);
-  const [target, setTarget] = useState("*");
-  const albums = [...libraryAlbums(library).values()].slice(0, 200);
-  const level = devDust[target] ?? 0;
-  const pl = library.playlists.find((p) => wearTarget(p.id, library) === target);
-  return (
-    <Row label="Cobweb amount" hint="Overrides the real cobwebs until the app restarts. Nothing is saved or synced. Setting every cover also brings back brushed-off ones.">
-      <div className="dev-wear">
-        <Select
-          label="Which cover"
-          value={target}
-          onChange={setTarget}
-          options={[{ value: "*", label: "Every cover" }, ...library.playlists.map((p) => ({ value: wearTarget(p.id, library)! as string, label: p.name })), ...albums.map((a) => ({ value: `a|${a.key}`, label: `${a.name} (album)` }))]}
-        />
-        <div className="dev-wear-row">
-          <span>None</span>
-          <input
-            type="range"
-            min={0}
-            max={20}
-            value={Math.round(level * 20)}
-            onChange={(e) => {
-              const v = Number(e.target.value) / 20;
-              set((s) => ({ devDust: target === "*" ? { "*": v } : { ...s.devDust, [target]: v } }));
-            }}
-          />
-          <span>Max</span>
-        </div>
-        <span className="wear-wrap" style={{ width: 160, height: 160 }}>
-          <Cover url={pl?.coverUrl ?? albums.find((a) => `a|${a.key}` === target)?.cover} seed={target} size={160} crop={pl?.coverCrop} />
-          <DustLayer target={target === "*" ? "dev-preview" : target} kind="playlist" id="" radius={4} />
-        </span>
-        <button className="btn plain small" disabled={!Object.keys(devDust).length} onClick={() => set({ devDust: {} })}>
-          Back to real cobwebs
-        </button>
-      </div>
-    </Row>
-  );
-}
-
-/** Dev: how often songs and playlists were played, for the rare pressings. Kept in memory only. */
-function DevPress() {
-  const library = useStore((s) => s.library);
-  const dev = useStore((s) => s.devPress);
-  const playing = useStore((s) => s.player.queue[s.player.index]);
-  const [list, setList] = useState("l|*");
-  const [song, setSong] = useState("s|*");
-  const row = (key: string, setKey: (v: string) => void, steps: number[], options: { value: string; label: string }[], label: string) => {
-    const plays = dev[key] ?? 0;
-    const tier = steps.filter((n) => plays >= n).length;
-    // The slider goes from tier to tier, and through the plays in between.
-    const at = [0, ...steps];
-    const pos = tier >= steps.length ? steps.length : tier + (plays - at[tier]) / (at[tier + 1] - at[tier]);
-    const put = (v: number) => {
-      const i = Math.min(steps.length - 1, Math.floor(v));
-      const n = Math.round(at[i] + (at[i + 1] - at[i]) * (v - i));
-      set((s) => ({ devPress: { ...(key.endsWith("*") ? Object.fromEntries(Object.entries(s.devPress).filter(([k]) => k.startsWith("s|") !== key.startsWith("s|"))) : s.devPress), [key]: n } }));
-    };
-    return (
-      <Row label={label} hint={key in dev ? `${plays} plays: ${tier ? TIERS[tier - 1] : "nothing yet"}` : "Using the real count."}>
-        <div className="dev-wear">
-          <Select label={label} value={key} onChange={setKey} options={options} />
-          <div className="dev-wear-row">
-            <span>0</span>
-            <input type="range" min={0} max={steps.length} step={0.02} value={pos} onChange={(e) => put(Number(e.target.value))} />
-            <span>{steps[steps.length - 1]}</span>
-          </div>
-        </div>
-      </Row>
-    );
-  };
-  const now = playing ? library.tracks[playing] : undefined;
-  return (
-    <>
-      {row(song, setSong, SONG_PLAYS, [{ value: "s|*", label: "Every song" }, ...(now ? [{ value: `s|${now.id}`, label: `Playing: ${effectiveMeta(now).title}` }] : [])], "Song plays")}
-      {row(list, setList, LIST_PLAYS, [{ value: "l|*", label: "Every playlist and album" }, ...library.playlists.map((p) => ({ value: wearTarget(p.id, library)! as string, label: p.name })), ...[...libraryAlbums(library).values()].slice(0, 200).map((a) => ({ value: `a|${a.key}`, label: `${a.name} (album)` }))], "Songs played from a playlist")}
-      <Row label="Rare pressings" hint="Open the record player to see the song's vinyl change. Nothing here is saved or synced.">
-        <button className="btn plain small" disabled={!Object.keys(dev).length} onClick={() => set({ devPress: {} })}>
-          Back to real plays
-        </button>
-      </Row>
-    </>
-  );
-}
-
 /** Only in development builds (npm run tauri dev); left out of release builds. */
 function DeveloperSettings() {
   if (!import.meta.env.DEV) return null;
@@ -797,9 +643,7 @@ function DeveloperSettings() {
           Show popup
         </button>
       </Row>
-      <DevWear />
-      <DevDust />
-      <DevPress />
+      <PluginDevTools />
       <Row label="Profile guide" hint="Shows the first-visit guide again next time the profile opens.">
         <button className="btn outline small" onClick={() => (updateSettings({ profileTourDone: false }), navigate({ kind: "profile" }))}>
           Show guide
@@ -812,18 +656,6 @@ function DeveloperSettings() {
 export async function pickMusicDir(current?: string) {
   const dir = await open({ directory: true, multiple: false, defaultPath: current || undefined, title: "Choose where to save music" });
   if (typeof dir === "string") setMusicDir(dir);
-}
-
-function Row({ label, hint, children }: { label: string; hint?: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <div className="settings-row">
-      <div className="settings-label">
-        <span>{label}</span>
-        {hint && <small>{hint}</small>}
-      </div>
-      <div className="settings-control">{children}</div>
-    </div>
-  );
 }
 
 function ToolRow({ name, info, hint, children }: { name: string; info?: { path?: string; version?: string }; hint: React.ReactNode; children?: React.ReactNode }) {
@@ -1143,6 +975,7 @@ export function SettingsView() {
         </>
       ),
     },
+    { id: "plugins", label: "Plugins", icon: "plugin", body: <PluginsSettings /> },
     { id: "devices", label: "Devices", icon: "sync", body: <DevicesSettings /> },
     { id: "data", label: "Saved data", icon: "folder", body: <SavedData /> },
     {

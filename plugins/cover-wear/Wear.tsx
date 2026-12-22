@@ -1,39 +1,37 @@
 // Wear on covers, and the little repair job that makes them good as new: scrape off the grime,
 // then paint over the worn spots.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api } from "../api";
-import { Icon } from "../icons";
-import { hexToRgb } from "../theme";
-import { set, useStore, type RepairJob } from "../store";
-import type { WearPart } from "../types";
-import { devLevels, EDGES, isWorn, levelsNow, NO_WEAR, paintWear, repairParts, wearImage, wearLevels, type WearLevels } from "../wear";
-import { Cover, CroppedImage, IconButton } from "./common";
+import { api } from "../../src/api";
+import { Icon } from "../../src/icons";
+import { hexToRgb } from "../../src/theme";
+import { set, useStore, type RepairJob } from "../../src/store";
+import type { WearPart } from "../../src/types";
+import { devLevels, EDGES, isWorn, levelsNow, NO_WEAR, paintWear, repairParts, wearImage, wearLevels, type WearLevels } from "./look";
+import { Cover, CroppedImage, IconButton } from "../../src/components/common";
 
 /** Drawn over a cover (its parent must be positioned). Shows nothing when it's not worn. */
 export function WearLayer({ target, radius = 6 }: { target: string | null; radius?: number }) {
-  const on = useStore((s) => s.settings.wear);
   const rec = useStore((s) => (target ? s.library.wear?.[target] : undefined));
   const dev = useStore((s) => (target ? devLevels(target, s.devWear) : undefined));
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
-    if (!on || !target) return setUrl(null);
+    if (!target) return setUrl(null);
     let alive = true;
     const now = wearImage(target, wearLevels(target, rec, dev), (u) => alive && setUrl(u));
     if (now !== "") setUrl(now);
     return () => void (alive = false);
-  }, [on, target, rec, dev]);
+  }, [target, rec, dev]);
   if (!url) return null;
   return <span className="wear-layer" style={{ backgroundImage: `url("${url}")`, borderRadius: radius }} aria-hidden />;
 }
 
 /** Opens the repair shop for a cover. Only there when the cover is worn. */
 export function RepairButton({ job }: { job: Omit<RepairJob, "target"> & { target: string | null } }) {
-  const on = useStore((s) => s.settings.wear);
   // Redrawn as the wear changes.
   useStore((s) => (job.target ? s.library.wear?.[job.target] : undefined));
   useStore((s) => s.devWear);
   const { target } = job;
-  if (!on || !target || !isWorn(levelsNow(target))) return null;
+  if (!target || !isWorn(levelsNow(target))) return null;
   return (
     <IconButton icon="brush" label="Repair cover" size={24} className="repair-btn" onClick={() => set({ repair: { ...job, target } })} />
   );

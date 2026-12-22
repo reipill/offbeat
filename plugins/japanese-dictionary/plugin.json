@@ -1,0 +1,11 @@
+{
+  "id": "japanese-dictionary",
+  "name": "Japanese Dictionary",
+  "version": "1.0.0",
+  "tagline": "Find Japanese songs by typing how they sound.",
+  "about": "Type \"omoide\" and 思い出 comes up. The dictionary knows how kanji are read, so you can search titles, artists and albums in romaji without switching keyboards.\n\nWithout it, search still understands kana and Chinese pinyin. It works offline once it's downloaded, and only loads when your library has kanji in it.",
+  "extra": [
+    "node_modules/@patdx/kuromoji/dict/*.dat.gz"
+  ],
+  "worker": "worker.ts"
+}

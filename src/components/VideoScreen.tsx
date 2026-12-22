@@ -41,6 +41,25 @@ const BATCH = 2;
 const PER = FPS * BATCH;
 const KEEP = 8;
 
+const late = new WeakMap<Element, boolean>();
+const hidden = (el: Element) => late.get(el) ?? false;
+/** Takes the picture away only once it's been gone for a moment, so a brief gap doesn't blink. */
+function lateHide(el: Element) {
+  let since = 0;
+  return (gone: boolean) => {
+    if (!gone) {
+      since = 0;
+      late.set(el, false);
+      return;
+    }
+    since ||= performance.now();
+    if (performance.now() - since > 200) {
+      late.set(el, true);
+      el.classList.add("out");
+    }
+  };
+}
+
 function PictureScreen({ path, offset = 0, clips, clock, className, height = 480, ffmpeg }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const live = useRef({ clock, offset, clips });
@@ -51,6 +70,9 @@ function PictureScreen({ path, offset = 0, clips, clock, className, height = 480
     /** Batches of two seconds, most recently used last. */
     const have = new Map<number, Blob[]>();
     let end = Infinity; // first batch past the end of the video
+    /** Reading failed: tried again a few times before giving up on the rest. */
+    let fails = 0;
+    let waitUntil = 0;
     let loading = -1;
     let alive = true;
     let shown = -1;
@@ -58,7 +80,7 @@ function PictureScreen({ path, offset = 0, clips, clock, className, height = 480
     let last = 0;
     let raf = 0;
     const load = (b: number) => {
-      if (loading >= 0 || b < 0 || b >= end || have.has(b)) return;
+      if (loading >= 0 || performance.now() < waitUntil || b < 0 || b >= end || have.has(b)) return;
       loading = b;
       invoke<ArrayBuffer>("video_frames", { path, batch: b, height, ffmpeg: ffmpeg?.trim() || null })
         .then((buf) => {
@@ -73,20 +95,25 @@ function PictureScreen({ path, offset = 0, clips, clock, className, height = 480
             at += 4 + len;
           }
           have.set(b, list);
+          fails = 0;
           while (have.size > KEEP) have.delete(have.keys().next().value!);
         })
-        .catch(() => (end = Math.min(end, b)))
+        .catch(() => {
+          if (++fails >= 4) end = Math.min(end, b);
+          waitUntil = performance.now() + 700;
+        })
         .finally(() => (loading = -1));
     };
+    const hide = lateHide(canvas);
     const step = () => {
       raf = requestAnimationFrame(step);
       const now = live.current.clock();
       const at = (s: number) => videoTime(s, live.current.offset, live.current.clips);
       const t = at(now.t);
-      if (!Number.isFinite(t)) return void canvas.classList.add("out");
+      if (!Number.isFinite(t)) return hide(true);
       const f = Math.floor(t * FPS);
       const b = Math.floor(f / PER);
-      if (t < 0 || b >= end) return void canvas.classList.add("out");
+      if (t < 0 || b >= end) return hide(true);
       const back = f < last;
       if (f !== last) last = f;
       const list = have.get(b);
@@ -102,9 +129,12 @@ function PictureScreen({ path, offset = 0, clips, clock, className, height = 480
         const n = Number.isFinite(soon) ? Math.floor((soon * FPS) / PER) : b + 1;
         load(have.has(n) || n < 0 ? b + 1 : n);
       }
-      const pic = list[near];
-      if (!pic) return void canvas.classList.add("out"); // the last batch can be shorter
-      if (f === shown || decoding) return;
+      // A batch can come out a few pictures short: its last one stays. Much shorter is the end of the video.
+      const pic = list[near] ?? (list.length > PER * 0.8 ? list[list.length - 1] : undefined);
+      if (!pic) return hide(true);
+      hide(false);
+      if (f === shown) return void canvas.classList.remove("out");
+      if (decoding) return;
       decoding = true;
       createImageBitmap(pic)
         .then((img) => {
@@ -117,7 +147,7 @@ function PictureScreen({ path, offset = 0, clips, clock, className, height = 480
           img.close();
           shown = f;
           canvas.dataset.t = (f / FPS).toFixed(2);
-          canvas.classList.remove("out");
+          canvas.classList.toggle("out", hidden(canvas));
         })
         .catch(() => {})
         .finally(() => (decoding = false));
@@ -148,6 +178,9 @@ function PlayerScreen({ path, offset = 0, clips, clock, className, onFail }: Pro
     if (v.getAttribute("src") !== url) v.src = url;
     let raf = 0;
     let lastSeek = 0;
+    const hide = lateHide(v);
+    /** A picture has been decoded: before that the video is black. */
+    let ready = false;
     const seek = (t: number) => {
       lastSeek = performance.now();
       v.currentTime = t;
@@ -160,7 +193,9 @@ function PlayerScreen({ path, offset = 0, clips, clock, className, onFail }: Pro
       const at = videoTime(c.t, live.current.offset, live.current.clips);
       // Before the video starts or after it ends, the cover shows instead.
       const out = at < -0.05 || at > d - 0.05;
-      v.classList.toggle("out", out);
+      ready ||= v.readyState >= 2 && !v.seeking;
+      hide(out || !ready);
+      if (!out && ready) v.classList.remove("out");
       const want = Math.min(Math.max(0, at), Math.max(0, d - 0.06));
       if (c.manual || out || !c.playing) {
         if (!v.paused) v.pause();

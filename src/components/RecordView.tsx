@@ -2,6 +2,8 @@
 // A white wave scrolls across the staff at the song's tempo, taller where the music is louder
 // (read live from the audio).
 // Drag the record to scratch (downloaded songs only).
+import { LookButton, Vinyl } from "./Plugged";
+import { plug } from "../plugins";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { analyze, type Analysis } from "../analysis";
 import { liveLevel } from "../live";
@@ -12,7 +14,6 @@ import { prepareScratch } from "../scratch";
 import { drag as spinDrag, grab, handTime, isManual, nudge, release, setRecordViewOpen, spin } from "../spin";
 import { set, useCurrentTrack, useStore } from "../store";
 import { useCoverColor } from "./common";
-import { PressedVinyl } from "./Pressing";
 import { StickerLayer, StickerTray } from "./Stickers";
 import { SongVideo } from "./SongVideo";
 import { showsVideo, soundPath } from "../sound";
@@ -148,6 +149,10 @@ function Record({ closing }: { closing: boolean }) {
   const S = Math.round(Math.min(size.h * 0.92, size.w * 0.62));
   const recLeft = size.w - S / 2;
   const recTop = (size.h - S) / 2;
+  const recordRef = useRef<HTMLDivElement>(null);
+  const { disc, changing } = useRecordChange(track, recordRef, S);
+  const discCover = disc ? effectiveMeta(disc).coverUrl : undefined;
+  const discImage = discCover ? resolveImage(discCover) : undefined;
 
   // ------------------------------------------------------------------ animation loop
   useEffect(() => {
@@ -178,7 +183,11 @@ function Record({ closing }: { closing: boolean }) {
 
     const frame = (nowMs: number) => {
       // Paused, at rest and already drawn: nothing to do until something changes.
-      const now0 = [getAudio().currentTime, anRef.current, window.devicePixelRatio];
+      // Where the record is right now: it rolls in, and slides away between songs.
+      const box = recordRef.current?.getBoundingClientRect();
+      const recX = box ? box.left + box.width / 2 - canvas.getBoundingClientRect().left : 0;
+      const recY = box ? box.top + box.height / 2 - canvas.getBoundingClientRect().top : 0;
+      const now0 = [getAudio().currentTime, anRef.current, window.devicePixelRatio, recX, recY];
       const still = getAudio().paused && handTime() == null && Math.abs(spin.omega) < 0.05 && now0.every((v, i) => v === seen[i]);
       seen = now0;
       quiet = still ? quiet + 1 : 0;
@@ -273,6 +282,16 @@ function Record({ closing }: { closing: boolean }) {
         while (tape.length > 2 && tape[0].x < keep) tape.shift();
       }
       drawWave();
+      // Colored vinyl is see-through: the staff and the wave stop at its edge instead of
+      // running on underneath.
+      if (box) {
+        ctx.globalCompositeOperation = "destination-out";
+        ctx.fillStyle = "#000";
+        ctx.beginPath();
+        ctx.arc(recX, recY, S / 2 - 1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalCompositeOperation = "source-over";
+      }
 
       // ------------------------------------------------------------------ wave
       /**
@@ -370,7 +389,7 @@ function Record({ closing }: { closing: boolean }) {
     return (Math.atan2(e.clientY - c.y, e.clientX - c.x) * 180) / Math.PI;
   };
   const onDown = (e: React.PointerEvent) => {
-    if (!local || !track) return;
+    if (!local || !track || changing) return;
     (e.target as Element).setPointerCapture(e.pointerId);
     grab(angleOf(e));
   };
@@ -390,8 +409,11 @@ function Record({ closing }: { closing: boolean }) {
       <div className="rv-stage" ref={wrapRef}>
         <canvas ref={canvasRef} className="rv-canvas" style={{ width: size.w, height: size.h }} />
         <StickerLayer surface="page" />
+        {/* Part of the player, not the record: it shows through the hole and stays when the record leaves. */}
+        <div className="rv-spindle" style={{ left: recLeft + S / 2, top: recTop + S / 2, width: S * 0.026, height: S * 0.026 }} />
         <div
-          className={`rv-record ${local ? "scratchable" : ""} ${playing ? "playing" : ""}`}
+          ref={recordRef}
+          className={`rv-record ${local ? "scratchable" : ""} ${playing ? "playing" : ""} ${changing ? "changing" : ""}`}
           style={{ width: S, height: S, left: recLeft, top: recTop }}
           onPointerDown={onDown}
           onPointerMove={onMove}
@@ -400,15 +422,14 @@ function Record({ closing }: { closing: boolean }) {
           onWheel={onWheel}
         >
           <div className="rv-disc" ref={discRef}>
+            <Vinyl key={disc?.id} id={disc?.id} cover={discCover || undefined} size={S} />
             <div className="rv-grooves" />
-            <PressedVinyl id={track?.id} cover={meta?.coverUrl || undefined} size={S} />
-            <div className="rv-label">{cover ? <img src={cover} alt="" draggable={false} /> : <Icon name="note" size={48} />}</div>
+            <div className="rv-label">{discImage ? <img src={discImage} alt="" draggable={false} /> : <Icon name="note" size={48} />}</div>
             <StickerLayer surface="disc" round />
           </div>
           <div className="rv-sheen" />
-          <div className="rv-spindle" />
         </div>
-        <Tonearm w={size.w} h={size.h} r={S / 2} down={playing || isManual()} />
+        <Tonearm w={size.w} h={size.h} r={S / 2} down={(playing || isManual()) && !changing} lifted={changing} />
         {(() => {
           // Same layout numbers as the staff drawn on the canvas.
           const gap = Math.max(14, Math.min(26, size.h / 20));
@@ -425,6 +446,7 @@ function Record({ closing }: { closing: boolean }) {
           <button className={`rv-close ${stickering ? "on" : ""}`} onClick={() => set({ stickerMode: !stickering })} title="Stickers">
             <Icon name="sticker" size={22} />
           </button>
+          {track && <LookButton id={track.id} />}
         </div>
         {meta ? (
           <div className="rv-text">
@@ -453,11 +475,109 @@ function Record({ closing }: { closing: boolean }) {
   );
 }
 
+interface Moving {
+  raf: number;
+  phase: "idle" | "up" | "out" | "in" | "down";
+  x: number;
+  lift: number;
+}
+
+/**
+ * Changing records: when the next song starts, the needle lifts, the record pops up and slides off
+ * the screen, and the next one slides in and is put down. The music just plays on meanwhile.
+ *
+ * `disc` is the song whose record is on the platter. The record is moved by hand each frame, since
+ * WebKit misplaces layers that turn inside a layer with a running animation.
+ */
+function useRecordChange(track: Track | undefined, record: React.RefObject<HTMLDivElement | null>, size: number) {
+  const [disc, setDisc] = useState(track);
+  const [changing, setChanging] = useState(false);
+  const latest = useRef(track);
+  latest.current = track;
+  const width = useRef(size);
+  width.current = size;
+  const on = useRef(track?.id);
+  const move = useRef<Moving>({ raf: 0, phase: "idle", x: 0, lift: 0 });
+
+  useEffect(() => () => cancelAnimationFrame(move.current.raf), []);
+  useEffect(() => {
+    const m = move.current;
+    if (!track) return;
+    // Already on its way off: the newest song's record is the one that comes back.
+    if (m.phase === "up" || m.phase === "out") return void plug("rare-pressings")?.prepareVinyl(track.id, effectiveMeta(track).coverUrl || undefined);
+    if (track.id === on.current) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      on.current = track.id;
+      setDisc(track);
+      return;
+    }
+    const cover = effectiveMeta(track).coverUrl;
+    plug("rare-pressings")?.prepareVinyl(track.id, cover || undefined);
+    if (cover) new Image().src = resolveImage(cover) ?? "";
+    cancelAnimationFrame(m.raf);
+    setChanging(true);
+
+    const put = () => {
+      const el = record.current;
+      if (el) el.style.transform = m.x || m.lift ? `translate(${m.x * width.current}px, ${-16 * m.lift}px) scale(${1 + 0.045 * m.lift})` : "";
+    };
+    let start = 0;
+    let from = { x: m.x, lift: m.lift };
+    const go = (phase: Moving["phase"]) => {
+      m.phase = phase;
+      start = 0;
+      from = { x: m.x, lift: m.lift };
+    };
+    const outBack = (t: number) => 1 + 2.7 * Math.pow(t - 1, 3) + 1.7 * Math.pow(t - 1, 2);
+    const step = (now: number) => {
+      start ||= now;
+      const t = (ms: number) => Math.min(1, (now - start) / ms);
+      if (m.phase === "up") {
+        const k = t(240);
+        m.lift = from.lift + (1 - from.lift) * outBack(k);
+        if (k === 1) go("out");
+      } else if (m.phase === "out") {
+        const k = t(360);
+        m.x = from.x + (0.66 - from.x) * k * k * k;
+        if (k === 1) {
+          // Out of sight: the next record takes its place.
+          on.current = latest.current?.id;
+          setDisc(latest.current);
+          go("in");
+          start = now + 70; // time to be drawn
+        }
+      } else if (m.phase === "in") {
+        const k = Math.max(0, t(520));
+        m.x = from.x * Math.pow(1 - k, 3);
+        if (k === 1) go("down");
+      } else {
+        // Dropped on the platter, with a tiny bounce.
+        const k = t(260);
+        m.lift = k < 0.6 ? 1 - Math.pow(k / 0.6, 2) : 0.14 * Math.sin(((k - 0.6) / 0.4) * Math.PI);
+        if (k === 1) {
+          m.x = m.lift = 0;
+          m.phase = "idle";
+          put();
+          setChanging(false);
+          return;
+        }
+      }
+      put();
+      m.raf = requestAnimationFrame(step);
+    };
+    go("up");
+    m.raf = requestAnimationFrame(step);
+  }, [track?.id]);
+
+  // Edits to the song on the platter show up right away.
+  return { disc: disc && disc.id === track?.id ? track : disc, changing };
+}
+
 /**
  * A decorative tonearm resting on the visible half of the record, in the theme's primary color. While playing it trembles very slightly and now and then bounces
  * a little, like a stylus riding the grooves; it lifts when paused.
  */
-function Tonearm({ w, h, r, down }: { w: number; h: number; r: number; down: boolean }) {
+function Tonearm({ w, h, r, down, lifted }: { w: number; h: number; r: number; down: boolean; lifted: boolean }) {
   const [bump, setBump] = useState(0);
   useEffect(() => {
     if (!down) return;
@@ -484,7 +604,7 @@ function Tonearm({ w, h, r, down }: { w: number; h: number; r: number; down: boo
   const k = Math.max(0.6, r / 360);
   const origin = { transformOrigin: `${px}px ${py}px`, transformBox: "view-box" as const };
   return (
-    <svg className={`rv-arm ${down ? "down" : ""}`} width={w} height={h} style={{ ["--pivot" as any]: `${px}px ${py}px` }}>
+    <svg className={`rv-arm ${down ? "down" : ""} ${lifted ? "lifted" : ""}`} width={w} height={h} style={{ ["--pivot" as any]: `${px}px ${py}px` }}>
       <defs>
         <linearGradient id="armTube" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" style={{ stopColor: "color-mix(in srgb, var(--bg) 45%, #fff)" }} />

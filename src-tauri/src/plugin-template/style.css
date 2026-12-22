@@ -1,0 +1,4 @@
+/* Applies to the whole app while the plugin is on. Useful colors: --accent, --text, --muted, --bg, --elevated. */
+.my-page { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
+.my-page h1 { font-size: 36px; font-weight: 900; }
+.my-page p { color: var(--muted); }

@@ -1,3 +1,4 @@
+import { DustLayer, DustPage, ListBadge, RepairButton, WearLayer } from "./Plugged";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useMemo, useState } from "react";
 import { downloadMissing, resync, setPlaylistDownload } from "../actions";
@@ -12,11 +13,8 @@ import { playlistMenuItems } from "./Sidebar";
 import { TrackTable, type Row } from "./TrackTable";
 import { textMatches } from "../fuzzy";
 import { openPhotoAlbum } from "./PhotoAlbum";
-import { RepairButton, WearLayer } from "./Wear";
 import { wearTarget } from "../wear";
 import { playlistDust } from "./Cards";
-import { DustLayer, DustPage } from "./Dust";
-import { ListBadge } from "./Pressing";
 
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 
@@ -218,7 +216,7 @@ export function PlaylistView({ id }: { id: string }) {
             )}
             <WearLayer target={wearTarget(playlist.id)} />
             <DustLayer {...playlistDust(playlist)} brush />
-            <ListBadge target={wearTarget(playlist.id)} kind="playlist" id={playlist.id} size={34} />
+            <ListBadge target={wearTarget(playlist.id)} name={playlist.name} size={34} />
           </>
         }
         subtitle={

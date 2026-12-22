@@ -1,3 +1,4 @@
+import { MixtapesView, MixtapeView, PluginPage, RepairView } from "./components/Plugged";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { init } from "./actions";
 import { errText } from "./api";
@@ -13,7 +14,7 @@ import { Tutorial } from "./components/Tutorial";
 import { PhotoAlbumView } from "./components/PhotoAlbum";
 import { Dialogs } from "./components/Dialogs";
 import { PairRequestDialog, TransferPanel } from "./components/Devices";
-import { HomeView } from "./components/HomeView";
+import { HomeView, ShelfView } from "./components/HomeView";
 import { ArtistView } from "./components/ArtistView";
 import { PlayerBar } from "./components/PlayerBar";
 import { AllSongsView, PlaylistView, RecentView } from "./components/PlaylistView";
@@ -28,18 +29,14 @@ import { goBack, useStore } from "./store";
 import type { View } from "./types";
 import { AvatarButton } from "./components/Avatar";
 import { VideoView } from "./components/SongVideo";
-import { RepairView } from "./components/Wear";
 
 // Pages with a lot of their own code (drawing, video, pictures) are loaded when they're first
 // opened, or while the app is idle a little after it starts, so starting up doesn't wait for them.
 const pages = {
   mood: () => import("./components/MoodView"),
-  tapes: () => import("./components/Mixtapes"),
   profile: () => import("./components/ProfileView"),
 };
 const MoodView = lazy(() => pages.mood().then((m) => ({ default: m.MoodView })));
-const MixtapesView = lazy(() => pages.tapes().then((m) => ({ default: m.MixtapesView })));
-const MixtapeView = lazy(() => pages.tapes().then((m) => ({ default: m.MixtapeView })));
 const ProfileView = lazy(() => pages.profile().then((m) => ({ default: m.ProfileView })));
 
 function MainView({ view }: { view: View }) {
@@ -68,6 +65,10 @@ function MainView({ view }: { view: View }) {
       return null; // shown as a sheet over the page (LyricsSheet)
     case "mood":
       return <MoodView key={view.ask ? "ask" : "mix"} ask={view.ask} />;
+    case "shelf":
+      return <ShelfView key={view.id} id={view.id} />;
+    case "plugin":
+      return <PluginPage key={`${view.id}/${view.page}`} id={view.id} page={view.page} />;
     case "mixtapes":
       return <MixtapesView />;
     case "mixtape":

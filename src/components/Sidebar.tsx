@@ -1,3 +1,4 @@
+import { ListBadge, PluginNav, WearLayer } from "./Plugged";
 import { useState } from "react";
 import {
   createFolder,
@@ -32,9 +33,8 @@ import type { Folder, Playlist, SavedAlbum } from "../types";
 import { Cover, IconButton, moreItems } from "./common";
 import { sendMenuItem } from "./Devices";
 import { saveCoverImage, setDeviceSync } from "../actions";
-import { createMixtape } from "../mixtapes";
+import { plug, usePlug } from "../plugins";
 import { wearTarget } from "../wear";
-import { WearLayer } from "./Wear";
 
 /** Every folder as "Parent / Child" labels, leaving out `exclude` and everything inside it. */
 export function folderChoices(exclude?: string): { id: string; label: string }[] {
@@ -96,7 +96,7 @@ export function playlistMenuItems(p: Playlist): MenuItem[] {
     });
   }
   const more: MenuItem[] = [
-    { label: "Make a mixtape", icon: "cassette", onClick: () => createMixtape(p.name, ids()) },
+    ...(plug("mixtapes") ? [{ label: "Make a mixtape", icon: "cassette", onClick: () => void plug("mixtapes")?.createMixtape(p.name, ids()) }] : []),
     { label: "Import music files", icon: "import", onClick: () => importMusic("files", p.id) },
     { label: "Export as .zip", icon: "download", onClick: () => set({ dialog: { kind: "exportPlaylist", playlistId: p.id } }) },
   ];
@@ -160,6 +160,7 @@ function DownloadsStatus() {
 }
 
 export function Sidebar() {
+  const tapes = !!usePlug("mixtapes");
   const view = useStore((s) => s.view);
   const library = useStore((s) => s.library);
   const syncing = useStore((s) => s.syncing);
@@ -258,6 +259,7 @@ export function Sidebar() {
         <span className="wear-wrap">
           <Cover url={p.coverUrl} seed={p.id} size={48} crop={p.coverCrop} />
           <WearLayer target={wearTarget(p.id, library)} radius={4} />
+          <ListBadge target={wearTarget(p.id, library)} name={p.name} size={17} />
         </span>
         <div className="library-item-text">
           <span className="library-item-name">{p.name}</span>
@@ -363,6 +365,7 @@ export function Sidebar() {
       <span className="wear-wrap">
         <Cover url={a.cover} seed={a.key} size={48} />
         <WearLayer target={`a|${a.key}`} radius={4} />
+        <ListBadge target={`a|${a.key}`} name={a.name} size={17} />
       </span>
       <div className="library-item-text">
         <span className="library-item-name">{a.name}</span>
@@ -378,10 +381,11 @@ export function Sidebar() {
           <Icon name="home" size={24} />
           <span>Home</span>
         </button>
-        <button className={`nav-item ${view.kind === "mixtapes" || view.kind === "mixtape" ? "active" : ""}`} onClick={() => navigate({ kind: "mixtapes" })}>
+        {tapes && <button className={`nav-item nav-plugged ${view.kind === "mixtapes" || view.kind === "mixtape" ? "active" : ""}`} onClick={() => navigate({ kind: "mixtapes" })}>
           <Icon name="cassette" size={24} />
           <span>Mixtapes</span>
-        </button>
+        </button>}
+        <PluginNav />
         <button className={`nav-item ${view.kind === "settings" ? "active" : ""}`} data-tour="settings" onClick={() => navigate({ kind: "settings" })}>
           <Icon name="gear" size={24} />
           <span>Settings</span>
@@ -434,6 +438,7 @@ export function Sidebar() {
                   <Icon name="heart" size={20} />
                 </div>
                 <WearLayer target="p|liked" radius={4} />
+                <ListBadge target="p|liked" name="Liked Songs" size={17} />
               </span>
               <div className="library-item-text">
                 <span className="library-item-name">Liked Songs</span>

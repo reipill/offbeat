@@ -1,0 +1,59 @@
+# Publishes the plugins in /plugins, separately from the app (see plugins/README.md).
+#
+# Automatic: push a change to them to main. By hand: GitHub -> Actions -> Plugins -> Run workflow.
+# Uses the same signing secrets as the app's releases.
+
+name: Plugins
+
+on:
+  push:
+    branches: [main]
+    paths: ["plugins/**", "scripts/build-plugins.mjs", "src/pluginApi.ts", "src/pluginHost.ts"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # needed to create the release and upload files
+
+concurrency:
+  group: plugins
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: node scripts/build-plugins.mjs
+
+      - name: Sign the list
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          npx tauri signer sign plugins/.build/list.json
+          node scripts/build-plugins.mjs --signed
+
+      # Never the latest release: that's where installed copies look for updates of the app.
+      - name: Make sure the release is there
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view plugins >/dev/null 2>&1 || gh release create plugins --prerelease --latest=false \
+            --title "Plugins" --notes "Offbeat downloads its plugins from here (Settings > Plugins). There's nothing to install by hand."
+          gh release edit plugins --prerelease --latest=false
+
+      # The list goes last, so it never names a file that isn't there yet.
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload plugins plugins/.build/*.obp --clobber
+          gh release upload plugins plugins/.build/index-*.json --clobber

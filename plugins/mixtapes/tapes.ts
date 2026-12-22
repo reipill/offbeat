@@ -1,8 +1,8 @@
 // Mixtapes: a cassette with two sides of a fixed length, a label you write on, and stickers.
-// Exported as a video (mixtapeVideo.ts).
-import { uid, trackDuration } from "./meta";
-import { get, mutateLibrary, navigate, toast } from "./store";
-import type { Mixtape, Track } from "./types";
+// Exported as a video (video.ts).
+import { uid, trackDuration } from "../../src/meta";
+import { get, mutateLibrary, navigate, toast } from "../../src/store";
+import type { Mixtape, Track } from "../../src/types";
 
 export const SIDES = [15, 30, 45, 60];
 export const SHELLS = ["#f26d3d", "#e8302a", "#ffc531", "#3aa57a", "#2f6fd0", "#7a55c7", "#f29bbd", "#3b3532", "#e9e2d0"];

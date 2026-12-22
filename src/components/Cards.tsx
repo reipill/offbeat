@@ -1,4 +1,5 @@
 // Cards and horizontal shelves used by Home, the library grid and folder pages.
+import { DustLayer, DustPage, ListBadge, WearLayer } from "./Plugged";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { albumTracklist, catalogAlbum, libraryAlbums, normKey, sameAlbumName, type AlbumInfo } from "../albums";
 import { addCatalogTrack, isAlbumSaved, toggleSaveAlbum } from "../actions";
@@ -14,10 +15,7 @@ import { Cover, CroppedImage, moreItems } from "./common";
 import { ArtistLinks } from "./ArtistView";
 import { playlistMenuItems } from "./Sidebar";
 import { wearTarget } from "../wear";
-import { createMixtape } from "../mixtapes";
-import { WearLayer } from "./Wear";
-import { DustLayer, DustPage } from "./Dust";
-import { ListBadge } from "./Pressing";
+import { plug } from "../plugins";
 
 export function Card({
   art,
@@ -83,7 +81,7 @@ export function PlaylistArt({ p }: { p: Playlist }) {
         </div>
         <WearLayer target={wearTarget(p.id)} />
         <DustLayer {...playlistDust(p)} />
-        <ListBadge target={wearTarget(p.id)} kind="playlist" id={p.id} />
+        <ListBadge target={wearTarget(p.id)} name={p.name} />
       </>
     );
   }
@@ -92,7 +90,7 @@ export function PlaylistArt({ p }: { p: Playlist }) {
       <Cover url={p.coverUrl} seed={p.id} size={0} radius={6} className="fill" crop={p.coverCrop} />
       <WearLayer target={wearTarget(p.id)} />
       <DustLayer {...playlistDust(p)} />
-      <ListBadge target={wearTarget(p.id)} kind="playlist" id={p.id} />
+      <ListBadge target={wearTarget(p.id)} name={p.name} />
     </>
   );
 }
@@ -131,7 +129,7 @@ export function albumMenuItems(a: AlbumInfo): MenuItem[] {
       { label: "Download whole album", icon: "downloadCircle", onClick: () => downloadWholeAlbum(a) },
       ...(songs
         ? [
-            { label: "Make a mixtape", icon: "cassette", onClick: () => createMixtape(a.name, a.trackIds) },
+            ...(plug("mixtapes") ? [{ label: "Make a mixtape", icon: "cassette", onClick: () => void plug("mixtapes")?.createMixtape(a.name, a.trackIds) }] : []),
             { label: "Export as .zip", icon: "download", onClick: () => set({ dialog: { kind: "exportAlbum", albumKey: a.key } }) },
           ]
         : []),
@@ -170,7 +168,7 @@ export function AlbumCard({ a, sub }: { a: AlbumInfo; sub?: ReactNode }) {
           <Cover url={a.cover} seed={a.key} size={0} radius={6} className="fill" />
           <WearLayer target={`a|${a.key}`} />
           <AlbumDust albumKey={a.key} />
-          <ListBadge target={`a|${a.key}`} kind="album" id={a.key} />
+          <ListBadge target={`a|${a.key}`} name={a.name} />
         </>
       }
       title={a.name}

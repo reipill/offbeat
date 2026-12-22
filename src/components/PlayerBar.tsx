@@ -1,3 +1,4 @@
+import { PluginButtons, SongBadge } from "./Plugged";
 import { ArtistLinks } from "./ArtistView";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../icons";
@@ -207,8 +208,9 @@ export function PlayerBar() {
       <div className="now-playing">
         {track && meta ? (
           <>
-            <button className="np-cover-btn" onClick={() => set({ recordOpen: true })} title="Open record player (drag onto a playlist to add it)" {...nowPlayingDragProps(track.id)}>
+            <button className="np-cover-btn" onClick={goToPlaying} aria-label="Go to where it's playing from" {...nowPlayingDragProps(track.id)}>
               <Cover url={meta.coverUrl} seed={track.id} size={56} />
+              <SongBadge id={track.id} size={20} />
             </button>
             <div className="now-playing-text">
               <button className="now-playing-title" onClick={goToPlaying} {...nowPlayingDragProps(track.id)}>
@@ -274,6 +276,7 @@ export function PlayerBar() {
           onClick={() => updateSettings({ rightPanel: panel === "queue" ? "none" : "queue" })}
         />
         <SleepButton />
+        <PluginButtons />
         <IconButton icon="pip" label={miniOpen ? "Close mini player" : "Mini player"} active={miniOpen} size={18} onClick={() => toggleMini()} />
         <IconButton
           icon={volIcon}

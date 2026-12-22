@@ -1,8 +1,9 @@
-// Cobwebs and dust bunnies drawn over covers and page headers (see dust.ts). Moving the mouse
+// Cobwebs and dust bunnies drawn over covers and page headers (see dusty.ts). Moving the mouse
 // over them on a playlist's or album's own page brushes them off.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { dustOff, useDust, type Dusty } from "../dust";
-import { rng } from "../mixes";
+import type { Dusty } from "../../src/pluginApi";
+import { dustOff, useDust } from "./dusty";
+import { rng } from "../../src/mixes";
 
 /** Everything is drawn on a 256 x 256 cover and scaled to its real size. */
 const N = 256;
@@ -39,7 +40,7 @@ function web(c: CanvasRenderingContext2D, r: Rand, x: number, y: number, facing:
   c.stroke();
 }
 
-function paint(c: CanvasRenderingContext2D, target: string, level: number) {
+export function paint(c: CanvasRenderingContext2D, target: string, level: number) {
   const r = rng(`dust${target}`);
   // A film of dust.
   c.fillStyle = `rgba(190,184,172,${0.16 * level})`;

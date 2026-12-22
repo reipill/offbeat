@@ -1,13 +1,14 @@
 {
   "name": "offbeat",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.5.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "plugins": "node scripts/build-plugins.mjs",
     "version:set": "node scripts/set-version.mjs",
     "clean": "node scripts/clean.mjs"
   },

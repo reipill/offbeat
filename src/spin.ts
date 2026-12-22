@@ -12,7 +12,14 @@ import { applyVolume, graphReady, mixLevel } from "./audiograph";
 
 export const DEG_PER_SEC = 200; // 33 1/3 rpm
 
-/** Read by the record view every frame. */
+/**
+ * On screen a playing record turns slower than a real one, so its splatter can be seen. In
+ * someone's hand it follows the hand exactly, and slows down to this again after.
+ */
+const SHOWN = 0.28;
+let gear = SHOWN;
+
+/** Read by the record view every frame. `angle` is what's shown, `omega` the speed of the sound. */
 export const spin = { angle: 0, omega: 0 };
 
 interface Manual {
@@ -82,6 +89,7 @@ function tick(nowMs: number) {
   last = nowMs;
   const audio = getAudio();
   const m = manual;
+  gear = m?.dragging ? 1 : gear + (SHOWN - gear) * Math.min(1, dt * 1.6);
   if (m) {
     const dur = audio.duration || 0;
     if (m.dragging) {
@@ -92,7 +100,7 @@ function tick(nowMs: number) {
         spin.omega += (DEG_PER_SEC - spin.omega) * Math.min(1, dt * 2.5);
         if (Math.abs(spin.omega - DEG_PER_SEC) < 3) spin.omega = DEG_PER_SEC;
       }
-      spin.angle += spin.omega * realDt;
+      spin.angle += spin.omega * realDt * gear;
       m.target = Math.max(0, Math.min(dur - 0.05, m.target + (spin.omega / DEG_PER_SEC) * realDt));
     }
     const settled = m.wasPlaying && !m.dragging && nowMs - m.lastInput > 1000 && spin.omega === DEG_PER_SEC;
@@ -112,7 +120,7 @@ function tick(nowMs: number) {
   } else {
     const want = !audio.paused ? DEG_PER_SEC * audio.playbackRate : 0;
     spin.omega += (want - spin.omega) * Math.min(1, dt * 4);
-    spin.angle += spin.omega * dt;
+    spin.angle += spin.omega * dt * gear;
   }
   if (viewOpen || manual) raf = requestAnimationFrame(tick);
 }

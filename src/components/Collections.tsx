@@ -1,4 +1,5 @@
 // Album, Daily Mix, Discover Weekly, library grid and folder pages.
+import { ListBadge, RepairButton, WearLayer } from "./Plugged";
 import { useEffect, useMemo, useState } from "react";
 import { addCatalogTrack, createFolder, createLocalPlaylist, importStream, renameFolder, toggleSaveAlbum } from "../actions";
 import { albumTracklist, catalogAlbum, libraryAlbumNamed, libraryAlbums, normKey, sameAlbumName, type CatalogAlbum, type CatalogTrack } from "../albums";
@@ -13,8 +14,6 @@ import { Cover, IconButton, Toggle, useCoverColor } from "./common";
 import { albumMenuItems, AlbumCard, AlbumDust, AlbumPageDust, Card, DiscoverArt, FolderCard, MixArt, PlaylistCard, playlistsUnder } from "./Cards";
 import { useFocusRow } from "./TrackTable";
 import { Header, PlayButton } from "./PlaylistView";
-import { ListBadge } from "./Pressing";
-import { RepairButton, WearLayer } from "./Wear";
 import { buildMenu, TrackTable } from "./TrackTable";
 
 // ------------------------------------------------------------------ album
@@ -120,7 +119,7 @@ export function AlbumView({ albumKey }: { albumKey: string }) {
             <Cover url={album.cover} seed={album.key} size={208} radius={6} className="header-cover" />
             <WearLayer target={`a|${album.key}`} />
             <AlbumDust albumKey={album.key} page />
-            <ListBadge target={`a|${album.key}`} kind="album" id={album.key} size={34} />
+            <ListBadge target={`a|${album.key}`} name={album.name} size={34} />
           </>
         }
         subtitle={

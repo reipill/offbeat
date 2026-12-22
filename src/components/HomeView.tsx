@@ -1,3 +1,4 @@
+import { WearLayer } from "./Plugged";
 import { ArtistLinks } from "./ArtistView";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createLocalPlaylist, importMusic, installDownloadTools, syncEverything } from "../actions";
@@ -14,7 +15,6 @@ import { AlbumCard, Card, DiscoverArt, MixArt, PlaylistArt, PlaylistCard, Shelf 
 import { Cover, IconButton, useCoverColor } from "./common";
 import { useDiscover } from "./Collections";
 import { CupcakeButton } from "./CupcakeButton";
-import { WearLayer } from "./Wear";
 
 function useGenreVersion() {
   const [v, setV] = useState(0);
@@ -219,6 +219,87 @@ function Shortcuts() {
   return <div className="shortcuts">{items}</div>;
 }
 
+/** How many the "Show all" pages show. */
+const MOST = 60;
+
+/** Albums by how much you listened to their songs. */
+function useEnjoyed(): AlbumInfo[] {
+  const library = useStore((s) => s.library);
+  const recent = useStore((s) => s.stats.recent);
+  const albums = libraryAlbums(library);
+  return useMemo(() => {
+    const ms = lifetimeTrackMs();
+    return [...albums.values()]
+      .map((a) => ({ a, score: a.trackIds.reduce((s, id) => s + (ms[id] ?? 0), 0) + a.trackIds.length * 1000 }))
+      .filter((x) => x.a.trackIds.length >= 1)
+      .sort((x, y) => y.score - x.score)
+      .slice(0, MOST)
+      .map((x) => x.a);
+  }, [albums, recent.length]);
+}
+
+/** Playlists and albums you haven't played in a while: ones you used to play a lot first, then ones
+ *  you haven't played in a long time (or at all). */
+function useJumpBack(): RecentItem[] {
+  const library = useStore((s) => s.library);
+  const recent = useStore((s) => s.stats.recent);
+  const { playlists, tracks } = library;
+  const albums = libraryAlbums(library);
+  return useMemo(() => {
+    const cutoff = Date.now() - 4 * 86400000;
+    const lastPlayed = new Map(recent.filter((r) => r.kind === "playlist" || r.kind === "album").map((r) => [`${r.kind}:${r.id}`, r]));
+    const items: { kind: "playlist" | "album"; id: string; score: number }[] = [];
+    for (const p of playlists) {
+      if (!p.entries.some((e) => tracks[e.trackId]?.status === "downloaded")) continue;
+      const r = lastPlayed.get(`playlist:${p.id}`);
+      const at = r ? new Date(r.at).getTime() : new Date(p.createdAt).getTime();
+      if (at > cutoff) continue;
+      items.push({ kind: "playlist", id: p.id, score: (r?.total ?? r?.count ?? 0) * 10 + (cutoff - at) / 86400000 });
+    }
+    for (const a of albums.values()) {
+      if (a.trackIds.length < 2) continue;
+      const r = lastPlayed.get(`album:${a.key}`);
+      const added = Math.min(...a.trackIds.map((id) => new Date(tracks[id]?.addedAt ?? Date.now()).getTime()));
+      const at = r ? new Date(r.at).getTime() : added;
+      if (at > cutoff) continue;
+      items.push({ kind: "album", id: a.key, score: (r?.total ?? r?.count ?? 0) * 10 + (cutoff - at) / 86400000 });
+    }
+    return items
+      .sort((x, y) => y.score - x.score)
+      .slice(0, MOST)
+      .map((x) => ({ kind: x.kind, id: x.id, at: "", count: 0 }) as RecentItem);
+  }, [recent, playlists, albums]);
+}
+
+const EnjoyedCard = (a: AlbumInfo) => (
+  <AlbumCard
+    key={a.key}
+    a={a}
+    sub={
+      <>
+        <ArtistLinks names={[a.artist]} /> · {plural(a.trackIds.length, "song")} downloaded
+      </>
+    }
+  />
+);
+const madeForYou = (mixes: Mix[]) => [<DiscoverCard key="dw" />, ...mixes.map((m) => <MixCard key={m.index} mix={m} />)];
+
+const SHELVES = { made: "Made For You", enjoyed: "Albums featuring songs you enjoy", jump: "Jump back in" };
+/** All of one row of Home. */
+export function ShelfView({ id }: { id: keyof typeof SHELVES }) {
+  const library = useStore((s) => s.library);
+  const gv = useGenreVersion();
+  const recentCard = useRecentCard();
+  const enjoyed = useEnjoyed();
+  const jumpBack = useJumpBack();
+  return (
+    <div className="view shelf-view">
+      <h1>{SHELVES[id]}</h1>
+      <div className="card-grid">{id === "made" ? madeForYou(dailyMixes(library, gv)) : id === "enjoyed" ? enjoyed.map(EnjoyedCard) : jumpBack.map(recentCard)}</div>
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------ home
 
 export function HomeView() {
@@ -254,42 +335,8 @@ export function HomeView() {
 
   const recentlyPlayed = recent.slice(0, 12).map(recentCard).filter(Boolean);
 
-  const enjoyed = useMemo(() => {
-    const ms = lifetimeTrackMs();
-    return [...albums.values()]
-      .map((a) => ({ a, score: a.trackIds.reduce((s, id) => s + (ms[id] ?? 0), 0) + a.trackIds.length * 1000 }))
-      .filter((x) => x.a.trackIds.length >= 1)
-      .sort((x, y) => y.score - x.score)
-      .slice(0, 12)
-      .map((x) => x.a);
-  }, [albums, recent.length]);
-
-  // Playlists and albums you haven't played in a while: ones you used to play a lot first,
-  // then ones you haven't played in a long time (or at all).
-  const jumpBack = useMemo(() => {
-    const cutoff = Date.now() - 4 * 86400000;
-    const lastPlayed = new Map(recent.filter((r) => r.kind === "playlist" || r.kind === "album").map((r) => [`${r.kind}:${r.id}`, r]));
-    const items: { kind: "playlist" | "album"; id: string; score: number }[] = [];
-    for (const p of playlists) {
-      if (!p.entries.some((e) => tracks[e.trackId]?.status === "downloaded")) continue;
-      const r = lastPlayed.get(`playlist:${p.id}`);
-      const at = r ? new Date(r.at).getTime() : new Date(p.createdAt).getTime();
-      if (at > cutoff) continue;
-      items.push({ kind: "playlist", id: p.id, score: (r?.total ?? r?.count ?? 0) * 10 + (cutoff - at) / 86400000 });
-    }
-    for (const a of albums.values()) {
-      if (a.trackIds.length < 2) continue;
-      const r = lastPlayed.get(`album:${a.key}`);
-      const added = Math.min(...a.trackIds.map((id) => new Date(tracks[id]?.addedAt ?? Date.now()).getTime()));
-      const at = r ? new Date(r.at).getTime() : added;
-      if (at > cutoff) continue;
-      items.push({ kind: "album", id: a.key, score: (r?.total ?? r?.count ?? 0) * 10 + (cutoff - at) / 86400000 });
-    }
-    return items
-      .sort((x, y) => y.score - x.score)
-      .slice(0, 12)
-      .map((x) => ({ kind: x.kind, id: x.id, at: "", count: 0 }) as RecentItem);
-  }, [recent, playlists, albums]);
+  const enjoyed = useEnjoyed();
+  const jumpBack = useJumpBack();
   const dlTools = useStore((s) => s.dlTools);
   const toolInstall = useStore((s) => s.toolInstall);
 
@@ -373,8 +420,8 @@ export function HomeView() {
       ) : (
         <>
           <Shortcuts />
-          <Shelf title="Made For You">
-            {[<DiscoverCard key="dw" />, ...mixes.map((m) => <MixCard key={m.index} mix={m} />)]}
+          <Shelf title={SHELVES.made} onShowAll={() => navigate({ kind: "shelf", id: "made" })}>
+            {madeForYou(mixes)}
           </Shelf>
           <Shelf title="Your playlists" onShowAll={() => navigate({ kind: "library" })}>
             {myPlaylists.map((p) => (
@@ -382,20 +429,10 @@ export function HomeView() {
             ))}
           </Shelf>
           <Shelf title="Recently played" onShowAll={() => navigate({ kind: "recent" })}>{recentlyPlayed}</Shelf>
-          <Shelf title="Albums featuring songs you enjoy">
-            {enjoyed.map((a) => (
-              <AlbumCard
-                key={a.key}
-                a={a}
-                sub={
-                  <>
-                    <ArtistLinks names={[a.artist]} /> · {plural(a.trackIds.length, "song")} downloaded
-                  </>
-                }
-              />
-            ))}
+          <Shelf title={SHELVES.enjoyed} onShowAll={() => navigate({ kind: "shelf", id: "enjoyed" })}>
+            {enjoyed.map(EnjoyedCard)}
           </Shelf>
-          <Shelf title="Jump back in">{jumpBack.map(recentCard).filter(Boolean)}</Shelf>
+          <Shelf title={SHELVES.jump} onShowAll={() => navigate({ kind: "shelf", id: "jump" })}>{jumpBack.map(recentCard).filter(Boolean)}</Shelf>
           <Shelf title="Your Recaps">
             {sortedRecaps.map((r) => (
               <Card

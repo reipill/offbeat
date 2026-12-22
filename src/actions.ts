@@ -44,10 +44,10 @@ import { applyTexture, initCoverTheme } from "./coverTheme";
 import { initMini } from "./mini";
 import { dropVideo, initMusicVideos } from "./musicVideo";
 import { loadProfile } from "./profile";
-import { pruneWear } from "./wear";
+import { addOldPlays, pruneWear } from "./wear";
 import { fetchMissingLyrics } from "./lyricsSearch";
 import { undoable } from "./undo";
-import { initPressings } from "./pressing";
+import { initPlugins } from "./plugins";
 
 let starting: Promise<void> | null = null;
 /** Safe to call more than once (React StrictMode runs effects twice in dev). */
@@ -112,7 +112,8 @@ async function doInit() {
   const dlTools = tools ? { ytDlp: !!tools.ytDlp.path, deno: !!tools.deno.path } : null;
   set({ paths, settings, library, auth: { ...auth, displayName: undefined }, ready: true, toolsMissing, dlTools, tutorialOpen: !settings.tutorialDone });
   initDiscord();
-  initPressings();
+  addOldPlays();
+  initPlugins().catch((e) => console.warn("Plugins unavailable", e));
   window.setTimeout(() => void fetchMissingLyrics(), 20_000);
   initUpdater();
   initCoverTheme();

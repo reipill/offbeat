@@ -1,12 +1,12 @@
 // Makes the mixtape's video: draws the frames here, and FFmpeg (on the Rust side) joins them with
 // the songs. Each song needs only a couple of seconds of frames, which are then repeated.
 import { invoke } from "@tauri-apps/api/core";
-import { effectiveMeta } from "./meta";
-import { lengthOf, sidesOf } from "./mixtapes";
-import { get } from "./store";
-import { builtInSticker } from "./stickerArt";
+import { effectiveMeta } from "../../src/meta";
+import { lengthOf, sidesOf } from "./tapes";
+import { get } from "../../src/store";
+import { builtInSticker } from "../../src/stickerArt";
 import { drawScene, type Scene, type StickerImages } from "./tapeDraw";
-import type { Mixtape, Track } from "./types";
+import type { Mixtape, Track } from "../../src/types";
 
 const FPS = 30; // the same in mixtape.rs
 /** Reels turn 180° per 60-frame loop: they look the same every 60°, so loops join up. */

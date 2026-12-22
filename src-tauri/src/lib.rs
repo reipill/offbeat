@@ -8,6 +8,7 @@ mod iphone;
 mod media;
 mod mixtape;
 mod net;
+mod plugins;
 mod share;
 mod spotify;
 mod storage;
@@ -127,6 +128,14 @@ pub fn run() {
             video::video_frames,
             mini_window_menu,
             video::video_length,
+            plugins::plugins_store,
+            plugins::plugin_install,
+            plugins::plugins_installed,
+            plugins::plugin_file,
+            plugins::plugin_remove,
+            plugins::plugin_look,
+            plugins::plugin_add,
+            plugins::plugin_new,
             mixtape::mixtape_begin,
             mixtape::mixtape_frame,
             mixtape::mixtape_part,

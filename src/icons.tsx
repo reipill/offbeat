@@ -9,6 +9,7 @@ const defs: Record<string, Def> = {
   plus: { d: "M12 5v14M5 12h14" },
   image: { d: "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM4 16l4.5-4.5 3.5 3.5 2.5-2.5L20 18M15.5 9.5a1.5 1.5 0 1 0 0-.01" },
   photos: { d: "M7 7V5a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-2M4 8h12a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM3 17l4-4 3 3 2-2 5 5" },
+  plugin: { d: "M9 4.5a2 2 0 1 1 4 0V6h4a1 1 0 0 1 1 1v4h1.500a2 2 0 1 1 0 4H18v4a1 1 0 0 1-1 1h-4v-1.500a2 2 0 1 0-4 0V20H5a1 1 0 0 1-1-1v-4h1.500a2 2 0 1 0 0-4H4V7a1 1 0 0 1 1-1h4z" },
   unlink: { d: "M9.5 14.5 7 17a3.5 3.5 0 0 1-5-5l2.5-2.5M14.5 9.5 17 7a3.5 3.5 0 0 1 5 5l-2.5 2.5M8 4l1 2.5M4 8l2.5 1M16 20l-1-2.5M20 16l-2.5-1" },
   sliders: { d: "M5 4v6M5 14v6M12 4v2M12 10v10M19 4v10M19 18v2M3 12h4M10 8h4M17 16h4" },
   sparkle: { d: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7z" },
@@ -157,3 +158,6 @@ export function Icon({
     </svg>
   );
 }
+
+/** Every icon there is (for custom plugins). */
+export const ICONS = Object.keys(defs);

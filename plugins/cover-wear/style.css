@@ -1,0 +1,69 @@
+/* ------------------------------------------------------------ cover wear */
+.wear-layer { position: absolute; inset: 0; background-size: 100% 100%; pointer-events: none; z-index: 1; }
+.card-play, .shortcut-play { z-index: 2; }
+.shortcut-art { position: relative; }
+.header-cover-wrap { position: relative; }
+.header-cover-edit { z-index: 2; }
+
+.workshop { position: fixed; inset: 34px 0 80px; z-index: 45; display: grid; place-items: center; padding: 20px; background: rgba(12, 6, 4, 0.94); animation: fadeIn 0.25s ease both; overflow: auto; }
+.workshop.leaving { opacity: 0; transition: opacity 0.25s; }
+.workshop-bench { display: flex; gap: 48px; align-items: center; flex-wrap: wrap; justify-content: center; }
+/* Going back: the cover glides to its place on the page while everything around it fades. */
+.workshop.flying { background: transparent; pointer-events: none; overflow: hidden; transition: background 0.42s ease; }
+.workshop.flying .workshop-side, .workshop.flying .workshop-tool { opacity: 0; transition: opacity 0.18s; }
+.workshop-cover { position: relative; width: min(440px, 60vh); aspect-ratio: 1; touch-action: none; cursor: none; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6); transform: rotate(-1.2deg); }
+.workshop-cover.phase-done { cursor: default; }
+.workshop-art, .workshop-art > * { position: absolute; inset: 0; width: 100% !important; height: 100% !important; min-width: 0 !important; border-radius: 0 !important; }
+.workshop-cover > canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.workshop-grime { transition: opacity 0.4s; }
+.workshop-grime.gone { opacity: 0; }
+.workshop-wet { transition: opacity 1.4s 0.2s; }
+.phase-done .workshop-wet { opacity: 0; }
+.workshop-cover > canvas.workshop-bits { inset: auto; left: calc(-60 / 440 * 100%); top: calc(-40 / 440 * 100%); width: calc(560 / 440 * 100%); height: calc(600 / 440 * 100%); }
+.workshop-tool { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 3; }
+.workshop-tool svg { position: absolute; filter: drop-shadow(0 8px 8px rgba(0, 0, 0, 0.45)); }
+.workshop-tool.scrape svg { left: -18px; top: -42px; }
+.workshop-tool.paint svg { left: -40px; top: -40px; }
+.workshop-shine { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.phase-done .workshop-shine::after { content: ""; position: absolute; inset: -20% -60%; background: linear-gradient(105deg, transparent 44%, rgba(255, 255, 255, 0.75) 50%, transparent 56%); animation: shine 0.9s 0.15s ease-out both; }
+@keyframes shine { from { transform: translateX(-60%); } to { transform: translateX(60%); } }
+@keyframes sideIn { from { opacity: 0; transform: translateX(30px); } }
+.workshop-side { animation: sideIn 0.4s 0.12s ease-out backwards; width: 320px; display: flex; flex-direction: column; gap: 14px; color: #fff; }
+.workshop-side h2 { font-size: 28px; font-weight: 900; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.workshop-kicker { color: #ffd078; font-weight: 700; font-size: 13px; }
+.workshop-side p { color: rgba(255, 255, 255, 0.78); line-height: 1.5; min-height: 3em; }
+.workshop-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.workshop-steps li { display: grid; grid-template-columns: 22px 1fr; gap: 4px 10px; align-items: center; }
+.workshop-steps li.done { color: rgba(255, 255, 255, 0.55); }
+.workshop-tick { width: 20px; height: 20px; border-radius: 6px; border: 2px solid rgba(255, 255, 255, 0.4); display: grid; place-items: center; }
+.done .workshop-tick { background: #ffd078; border-color: #ffd078; color: #241005; }
+.workshop-steps i { grid-column: 2; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.15); overflow: hidden; }
+.workshop-steps b { display: block; height: 100%; background: #ffd078; border-radius: 3px; transition: width 0.15s; }
+/* Done: the cover turns side-on and slides back in between the others. */
+.workshop.shelving { overflow: hidden; }
+.workshop.shelving .workshop-bench { position: relative; z-index: 2; animation: none; }
+.workshop.shelving .workshop-side { opacity: 0; transition: opacity 0.2s; pointer-events: none; }
+.workshop.shelving .workshop-cover { z-index: 2; cursor: default; }
+.workshop-actions { display: flex; gap: 8px; margin-top: 6px; }
+.workshop .btn.outline { color: #fff; border-color: rgba(255, 255, 255, 0.45); }
+.workshop .btn.plain { color: rgba(255, 255, 255, 0.7); }
+
+/* ------------------------------------------------------------ cobwebs and dust bunnies */
+.dust-layer { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; }
+.dust-layer.brushable { pointer-events: auto; }
+/* On a playlist's page the webs are brushed off first, then the cover can be edited. */
+.header-cover-wrap .dust-layer { z-index: 3; }
+.header-cover-wrap:has(.dust-layer) .header-cover-edit { display: none; }
+.view-header { position: relative; }
+.dust-page { position: absolute !important; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; }
+.dust-web { position: absolute; top: 0; left: 0; }
+.dust-web.tr { left: auto; right: 0; transform: scaleX(-1); }
+.dust-web svg { display: block; transform-origin: 0 0; }
+.dust-web .hit { fill: transparent; pointer-events: all; }
+.dust-web svg.gone { pointer-events: none; animation: webFall 0.7s ease-in forwards; }
+.dust-web svg.gone .hit { pointer-events: none; }
+@keyframes webFall { 25% { transform: rotate(7deg) scale(0.94, 1.05); } to { opacity: 0; transform: translateY(150px) rotate(34deg) scale(0.4, 0.8); } }
+.dust-bunny { position: absolute; bottom: -2px; line-height: 0; pointer-events: auto; transform-origin: 50% 100%; animation: bunnyBreathe 3s ease-in-out infinite; }
+@keyframes bunnyBreathe { 50% { transform: scale(1.05, 0.95); } }
+.dust-bunny.gone { pointer-events: none; animation: bunnyHop 0.7s linear forwards; }
+@keyframes bunnyHop { 20% { transform: translate(16px, -30px) rotate(12deg); } 40% { transform: translate(34px, 0); } 62% { transform: translate(54px, -24px) rotate(12deg); } 80% { opacity: 1; transform: translate(72px, 0); } to { opacity: 0; transform: translate(90px, -14px); } }

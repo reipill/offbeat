@@ -1,3 +1,5 @@
+import { PressingDialog } from "./Plugged";
+import { PluginsOffer } from "./PluginStore";
 import { VideoClipsDialog } from "./VideoClips";
 import { LyricsPicker } from "./LyricsPicker";
 import { VideoDialog } from "./SongVideo";
@@ -46,6 +48,10 @@ export function Dialogs() {
       return <MatchDialog trackId={dialog.trackId} />;
     case "lyrics":
       return <LyricsPicker trackId={dialog.trackId} onClose={close} />;
+    case "plugins":
+      return <PluginsOffer />;
+    case "pressing":
+      return <PressingDialog {...dialog} onClose={close} />;
     case "video":
       return <VideoDialog trackId={dialog.trackId} onClose={close} />;
     case "videoClips":

@@ -1,7 +1,7 @@
 // Draws a cassette, and the frames of a mixtape video. Everything is on a 1000 x 640 grid.
-import { hexToRgb, luminance, mix } from "./theme";
-import { bendBox, drawFlat } from "./stickerBend";
-import type { Mixtape, TapeStroke } from "./types";
+import { hexToRgb, luminance, mix } from "../../src/theme";
+import { bendBox, drawFlat } from "../../src/stickerBend";
+import type { Mixtape, TapeStroke } from "../../src/types";
 
 export const TAPE_W = 1000;
 export const TAPE_H = 640;

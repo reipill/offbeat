@@ -2,7 +2,7 @@
 // Saved to stats.json in the app data folder.
 import { api } from "./api";
 import { effectiveMeta } from "./meta";
-import { keepDust } from "./dust";
+import { plug } from "./plugins";
 import { get, getTrack, set } from "./store";
 import type { RecentItem, Stats, YearStats } from "./types";
 import { combinedYears, combinedYear, recordPlay } from "./devsync";
@@ -97,7 +97,7 @@ export function recordPlayed(trackId: string) {
 export function recordContext(contextId: string | null, trackId: string) {
   const item = contextToRecent(contextId, trackId);
   if (!item) return;
-  keepDust(contextId);
+  plug("cover-wear")?.keepDust(contextId);
   const at = new Date().toISOString();
   set((s) => {
     const prev = s.stats.recent.find((r) => r.kind === item.kind && r.id === item.id);

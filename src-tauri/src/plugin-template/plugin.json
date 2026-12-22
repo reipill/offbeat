@@ -1,0 +1,9 @@
+{
+  "id": "NEW_ID",
+  "name": "NEW_NAME",
+  "author": "",
+  "version": "1.0.0",
+  "tagline": "One line about what it does.",
+  "about": "The longer story, shown when the card is opened.\n\nA blank line starts a new paragraph.",
+  "offbeat": 1
+}

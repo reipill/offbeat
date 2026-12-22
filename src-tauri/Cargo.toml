@@ -1,6 +1,6 @@
 [package]
 name = "offbeat"
-version = "0.5.0"
+version = "0.5.1"
 description = "Deeply customizable personal music player"
 edition = "2021"
 
@@ -42,6 +42,8 @@ spake2 = "0.4"
 hmac = "0.12"
 hex = "0.4"
 gethostname = "1"
+# Checking that plugins come from Offbeat (the version the updater uses).
+minisign-verify = "0.3"
 n0-future = "0.3"
 
 # Detecting metered (pay-per-use) connections so internet sync can pause.

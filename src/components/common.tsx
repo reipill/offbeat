@@ -374,7 +374,8 @@ export function Tooltips() {
 
   useLayoutEffect(() => {
     if (!tip || !ref.current) return setPos(null);
-    const t = ref.current.getBoundingClientRect();
+    // Its real size: it opens slightly scaled down.
+    const t = { width: ref.current.offsetWidth, height: ref.current.offsetHeight };
     const r = tip.rect;
     const below = r.top - t.height - 8 < 8;
     const y = below ? r.bottom + 6 : r.top - t.height - 6;
