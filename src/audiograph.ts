@@ -6,7 +6,7 @@
 // visualizers (progress bar, record player). Built on the first play, since browsers only
 // let audio start after a click.
 import type { Settings } from "./types";
-import { IS_MAC } from "./audiofile";
+import { IS_LINUX, IS_MAC } from "./audiofile";
 
 export const EQ_FREQS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 export const EQ_LABELS = ["32", "64", "125", "250", "500", "1K", "2K", "4K", "8K", "16K"];
@@ -56,6 +56,8 @@ interface Graph {
   fx: Map<HTMLMediaElement, Fx>;
   trims: Map<HTMLMediaElement, GainNode>;
   limiter: DynamicsCompressorNode;
+  /** Overall volume (used on Linux instead of the players' own volume). */
+  master: GainNode;
   noise: AudioBuffer;
 }
 
@@ -126,7 +128,9 @@ export function ensureGraph(els: HTMLMediaElement[]): boolean {
     limiter.release.value = 0.15;
     node.connect(analyser);
     analyser.connect(limiter);
-    limiter.connect(ctx.destination);
+    const master = ctx.createGain();
+    limiter.connect(master);
+    master.connect(ctx.destination);
     const gains = new Map<HTMLMediaElement, GainNode>();
     const fx = new Map<HTMLMediaElement, Fx>();
     const trims = new Map<HTMLMediaElement, GainNode>();
@@ -154,12 +158,26 @@ export function ensureGraph(els: HTMLMediaElement[]): boolean {
       gains.set(el, g);
       fx.set(el, { dry, wet, lp });
     }
-    graph = { ctx, preamp, filters, analyser, gains, fx, trims, limiter, noise: crackleBuffer(ctx) };
+    graph = { ctx, preamp, filters, analyser, gains, fx, trims, limiter, master, noise: crackleBuffer(ctx) };
     return true;
   } catch (e) {
     console.warn("Web Audio unavailable; EQ, crossfade and the live visualizer are off", e);
     failed = true;
     return false;
+  }
+}
+
+/**
+ * Sets a player's volume. On Linux a player's own volume goes through GStreamer's audio output,
+ * which applies it late and reports it back, so a dragged slider lags and jumps. There the player
+ * stays at full volume and the graph's master gain (instant) does it instead, once the graph exists.
+ */
+export function applyVolume(el: HTMLMediaElement, v: number) {
+  if (IS_LINUX && graph) {
+    if (el.volume !== 1) el.volume = 1;
+    graph.master.gain.setTargetAtTime(v, graph.ctx.currentTime, 0.015);
+  } else {
+    el.volume = v;
   }
 }
 

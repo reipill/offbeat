@@ -8,6 +8,7 @@ import { getAudio, scrubShown, scrubTo, setToggleHook, whenSeeked } from "./play
 import { prepareScratch, releaseScratch, Scratcher } from "./scratch";
 import { get, getTrack, useStore } from "./store";
 import { IS_MAC } from "./audiofile";
+import { applyVolume } from "./audiograph";
 
 export const DEG_PER_SEC = 200; // 33 1/3 rpm
 
@@ -110,7 +111,7 @@ function enterManual(): Manual | null {
   if (!t?.filePath) return null;
   const audio = getAudio();
   handoff++;
-  audio.volume = get().settings.volume;
+  applyVolume(audio, get().settings.volume);
   const now = performance.now();
   const m: Manual = { target: audio.currentTime, wasPlaying: !audio.paused, lastInput: now, scratcher: null, dragging: false, lastA: 0, lastT: now, dragVel: spin.omega };
   manual = m;
@@ -154,7 +155,7 @@ function exitManual(how: "resume" | "stop" | "abandon") {
     const sc = m.scratcher;
     const lead = IS_MAC ? 0.12 : 0.02; // how long the player takes to get there and start
     sc.cruise(m.target);
-    audio.volume = 0;
+    applyVolume(audio, 0);
     scrubTo(m.target + lead);
     let started = false;
     const begin = () => {
@@ -167,7 +168,7 @@ function exitManual(how: "resume" | "stop" | "abandon") {
       const ramp = () => {
         if (my !== handoff) return;
         const k = Math.min(1, (performance.now() - start) / FADE);
-        audio.volume = get().settings.volume * k;
+        applyVolume(audio, get().settings.volume * k);
         if (k < 1) requestAnimationFrame(ramp);
       };
       requestAnimationFrame(ramp);
@@ -179,7 +180,7 @@ function exitManual(how: "resume" | "stop" | "abandon") {
     });
   } else if (how === "resume") {
     scrubTo(m.target);
-    audio.volume = get().settings.volume;
+    applyVolume(audio, get().settings.volume);
     audio.play().catch(() => {});
   } else {
     scrubTo(m.target);

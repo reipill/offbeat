@@ -6,7 +6,7 @@ import { fileUrl, IS_LINUX, IS_WEBKIT, preloadFile, setInUse } from "./audiofile
 import { effectiveMeta, resolveImage, trackDuration } from "./meta";
 import { addListen, flushListen, recordContext, recordPlayed } from "./stats";
 import { get, getTrack, patchTrack, set, toast, updateSettings, type PlayerState } from "./store";
-import { applyEq, crackle, ensureGraph, graphReady, normalizeGainDb, rampElementGain, rampTapeFx, resumeGraph, setElementGain, setElementTrim } from "./audiograph";
+import { applyEq, applyVolume, crackle, ensureGraph, graphReady, normalizeGainDb, rampElementGain, rampTapeFx, resumeGraph, setElementGain, setElementTrim } from "./audiograph";
 
 // Two players: the current one, and the one the next song fades in on (crossfade).
 const els = [new Audio(), new Audio()];
@@ -75,6 +75,8 @@ function setupGraph() {
   if (graphReady()) return resumeGraph();
   if (ensureGraph(els)) {
     applyEq(get().settings);
+    // Linux moves volume into the graph once it exists.
+    for (const el of els) applyVolume(el, get().settings.volume);
     resumeGraph();
   }
 }
@@ -144,6 +146,8 @@ function prefetchNext(index: number) {
 
 let loadToken = 0;
 let lastTime = 0;
+/** The load that already had its one quiet retry after a playback error. */
+let retriedLoad = -1;
 
 /** Loads a queue position. With fadeSec, the song fades in on the other player while the current one fades out. */
 interface LoadOpts {
@@ -195,7 +199,7 @@ async function load(index: number, fadeSec = 0, opts: LoadOpts = {}) {
     endFade();
     setElementGain(audio, 1);
   }
-  audio.volume = get().settings.volume;
+  applyVolume(audio, get().settings.volume);
   resetRate();
   rampTapeFx(audio, 0, 0.02);
   setElementTrim(audio, normalizeGainDb(t.loudness, get().settings.normalize));
@@ -556,7 +560,7 @@ export function refreshNormalize() {
 
 export function setVolume(v: number) {
   const volume = Math.min(1, Math.max(0, v));
-  for (const el of els) el.volume = volume;
+  for (const el of els) applyVolume(el, volume);
   set((s) => ({ settings: { ...s.settings, volume } }));
   window.clearTimeout(volumeSave);
   volumeSave = window.setTimeout(() => updateSettings({ volume }), 300);
@@ -645,7 +649,7 @@ function maybeCrossfade() {
 
 export function initPlayer() {
   for (const el of els) {
-    el.volume = get().settings.volume;
+    applyVolume(el, get().settings.volume);
     el.addEventListener("playing", () => {
       if (el === audio) fadeStart?.();
     });
@@ -685,6 +689,21 @@ export function initPlayer() {
     el.addEventListener("ended", () => el === audio && !djBusy && next(true));
     el.addEventListener("error", () => {
       if (el !== audio || !el.getAttribute("src")) return;
+      console.warn("Playback error", el.error?.code, el.error?.message);
+      // A song can fail to load for a moment and then play fine (on Linux, e.g. while the audio
+      // system is still starting up). Quietly try once more before telling anyone.
+      if (retriedLoad !== loadToken) {
+        retriedLoad = loadToken;
+        const my = loadToken;
+        const at = lastTime;
+        window.setTimeout(() => {
+          if (my !== loadToken || el !== audio || !el.getAttribute("src")) return;
+          if (at > 0.5) el.addEventListener("loadedmetadata", () => my === loadToken && (el.currentTime = at), { once: true });
+          el.load();
+          el.play().catch(() => {});
+        }, 700);
+        return;
+      }
       // An expired stream URL: forget it so the next try asks yt-dlp again.
       const id = currentTrackId();
       if (id) (streamCache.delete(id), streamReady.delete(id));
