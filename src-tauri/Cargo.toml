@@ -1,7 +1,7 @@
 [package]
 name = "offbeat"
-version = "0.4.9"
-description = "Music player that mirrors Spotify playlists to local files"
+version = "0.5.0"
+description = "Deeply customizable personal music player"
 edition = "2021"
 
 [lib]
@@ -47,6 +47,10 @@ n0-future = "0.3"
 # Detecting metered (pay-per-use) connections so internet sync can pause.
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Networking_Connectivity", "Win32_System_WinRT"] }
+
+# The window menu on the mini player (the version Tauri itself uses).
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"

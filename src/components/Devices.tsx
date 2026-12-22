@@ -401,14 +401,11 @@ export function sendMenuItem(p: Playlist): MenuItem | null {
   const others = s.members.filter((m) => !m.me);
   const count = sendableSongs(p).length;
   const near = others.filter((m) => m.nearby);
+  if (!near.length || !count) return null; // only offered when it can be done
   return {
     label: "Send songs to device",
     icon: "download",
-    disabled: !count,
-    hint: !count ? "No downloaded songs" : undefined,
-    submenu: near.length
-      ? near.map((m) => ({ label: m.name, onClick: () => sendSongs(m.id, p) }))
-      : [{ label: "No devices on this network", disabled: true }],
+    submenu: near.map((m) => ({ label: m.name, onClick: () => sendSongs(m.id, p) })),
   };
 }
 
@@ -418,14 +415,11 @@ export function sendTracksMenuItem(ids: string[]): MenuItem | null {
   if (!s?.inGroup) return null;
   const count = sendableTracks(ids).length;
   const near = s.members.filter((m) => !m.me && m.nearby);
+  if (!near.length || !count) return null;
   return {
-    label: ids.length > 1 && count ? `Send ${count} song${count === 1 ? "" : "s"} to device` : "Send to device",
+    label: ids.length > 1 ? `Send ${count} song${count === 1 ? "" : "s"} to device` : "Send to device",
     icon: "download",
-    disabled: !count,
-    hint: !count ? (ids.length > 1 ? "None of these are downloaded" : "Not downloaded") : undefined,
-    submenu: near.length
-      ? near.map((m) => ({ label: m.name, onClick: () => sendSongs(m.id, ids) }))
-      : [{ label: "No devices on this network", disabled: true }],
+    submenu: near.map((m) => ({ label: m.name, onClick: () => sendSongs(m.id, ids) })),
   };
 }
 

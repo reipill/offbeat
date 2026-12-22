@@ -1,3 +1,6 @@
+import { VideoClipsDialog } from "./VideoClips";
+import { LyricsPicker } from "./LyricsPicker";
+import { VideoDialog } from "./SongVideo";
 import { fillGenres, genreOf, libraryAlbums, onGenres, styleOf } from "../albums";
 import { useEffect, useMemo, useState } from "react";
 import { chooseMatch, findBySource, saveOverrides, syncPlaylistWith, type SyncTarget } from "../actions";
@@ -41,6 +44,12 @@ export function Dialogs() {
       return <EditTrackDialog trackId={dialog.trackId} />;
     case "match":
       return <MatchDialog trackId={dialog.trackId} />;
+    case "lyrics":
+      return <LyricsPicker trackId={dialog.trackId} onClose={close} />;
+    case "video":
+      return <VideoDialog trackId={dialog.trackId} onClose={close} />;
+    case "videoClips":
+      return <VideoClipsDialog trackId={dialog.trackId} onClose={close} />;
     case "pairDevice":
       return <PairDeviceDialog />;
     case "multiEdit":

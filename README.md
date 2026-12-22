@@ -46,10 +46,14 @@ Offbeat is a personal music library and desktop player built around local listen
 - **Scratch the record**: Manipulate playback speed or direction by dragging or scrolling over the record.
 - **Synced lyrics**: View lyrics in full-screen or in the Now Playing panel, synced via customizable online sources.
 - **Now Playing**: Access lyrics, artist information, credits, and your playback queue in a single bar.
+- **Mini player**: A small always-on-top window with a spinning record (or the song's music video).
+- **Sleep timer**: Stop after a while or at the end of the song. The record slows down and the tonearm lifts.
+- **Music videos**: Right-click a song to download or import its video. It plays in place of the cover, full screen, in the mini player and behind the record, and runs backwards when you scratch.
 - **Quick search**: Use (`Ctrl+K`) to find and play tracks in your collection.
 - **Discord Rich Presence**: Share what you're listening to with your friends, utilizing user-connected Discord apps.
 
 ### Discover your music
+- **How are you feeling?**: Click the cupcake on Home and type a mood, genre, tempo or decade ("calm 1960's jazz") for an instant mix from your own songs.
 - **Daily Mixes**: Explore six automatically generated mixes from your own collection.
 - **Discover Weekly**: Discover new music based on your listening habits, refresh on demand.
 - **Recently played**: Return to music you've enjoyed recently.
@@ -61,6 +65,10 @@ Offbeat is a personal music library and desktop player built around local listen
 - **Colors from the song cover** (optional): The app takes its colors from what's playing, and goes back to yours when nothing is.
 - **Leather binding**: A leather texture on the background, on by default (turn it off for the plain look).
 - **Personalized Playlists**: Customize playlist names, descriptions, artwork, and colors.
+- **Your profile**: A page with your picture, banner, background, music and widgets. GIFs work everywhere, and it saves as a landscape or portrait image.
+- **Mixtapes**: Fill two sides of a cassette, write on the label, add stickers, and export it as a video.
+- **Stickers**: Stick built-in or imported stickers on the record, the player bar and the mini player.
+- **Cover wear**: Playlist and album covers wear with listening, and can be repaired by hand. Can be turned off.
 - **Custom title bar**: Match the application window to your chosen theme.
 - **Automatic Updates**: Keep Offbeat up to date with its built-in updater.
 
@@ -69,7 +77,7 @@ Offbeat is a personal music library and desktop player built around local listen
 - **External metadata**: Enrich your collection with additional album, artist, and track information.
 
 ### Your devices
-- **Device sync**: Pair your computers (Windows and Mac) with a 6-digit code. Playlists, folders, banners, Spotify links and song info sync; songs show as not downloaded until you click download.
+- **Device sync**: Pair your computers (Windows and Mac) with a 6-digit code. Playlists, folders, banners, Spotify links, song info, cover wear and your profile sync; songs show as not downloaded until you click download.
 - **Combined Recap**: Listening on every device adds up, without double counting.
 - **Send songs**: Right-click a playlist to send its downloaded songs to another device on the same network, with a progress bar. Songs the other device already has are skipped.
 - **Light on data**: No background polling, only changes are sent, "local network only" mode, automatic pause on metered connections, and an optional monthly limit. See Settings > Devices for this month's usage.

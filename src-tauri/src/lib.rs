@@ -5,12 +5,40 @@ mod downloader;
 mod extra;
 mod importer;
 mod iphone;
+mod media;
+mod mixtape;
 mod net;
 mod share;
 mod spotify;
 mod storage;
 mod tags;
 mod tools;
+mod video;
+
+/// Lets a right click on the mini player open the system's window menu (keep above, move, all
+/// desktops…). Its window has no title bar to right-click, and only the desktop can keep a window
+/// on top on Wayland. Other systems have no such menu for it.
+#[tauri::command]
+fn mini_window_menu(window: tauri::WebviewWindow) {
+    #[cfg(target_os = "linux")]
+    if window.label() == "mini" {
+        let _ = window.with_webview(|view| {
+            use gtk::prelude::*;
+            view.inner().connect_button_press_event(|widget, press| {
+                if press.button() != 3 {
+                    return gtk::glib::Propagation::Proceed;
+                }
+                let mut event: gtk::gdk::Event = (**press).clone();
+                match widget.toplevel().and_then(|w| w.window()) {
+                    Some(w) if w.show_window_menu(&mut event) => gtk::glib::Propagation::Stop,
+                    _ => gtk::glib::Propagation::Proceed,
+                }
+            });
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = window;
+}
 
 pub fn run() {
     tauri::Builder::default()
@@ -30,7 +58,20 @@ pub fn run() {
             if let Err(e) = devsync::init(app.handle()) {
                 eprintln!("Device sync unavailable: {e}");
             }
+            #[cfg(target_os = "linux")]
+            if let Err(e) = media::start() {
+                eprintln!("Songs will play from memory: {e}");
+            }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            // The mini player goes with the main window (or the app would keep running, silent).
+            if let ("main", tauri::WindowEvent::Destroyed) = (window.label(), event) {
+                use tauri::Manager;
+                if let Some(mini) = window.app_handle().get_webview_window("mini") {
+                    let _ = mini.destroy();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             storage::app_paths,
@@ -50,6 +91,7 @@ pub fn run() {
             importer::import_audio,
             net::http_get,
             net::cache_read,
+            net::cache_read_all,
             net::cache_write,
             net::cache_clear,
             net::cache_stats,
@@ -65,7 +107,9 @@ pub fn run() {
             discord::discord_disconnect,
             tools::auto_update_ytdlp,
             extra::image_color,
+            extra::image_palette,
             extra::read_audio_bytes,
+            media::media_base,
             extra::save_cover,
             extra::list_images,
             extra::stream_url,
@@ -75,6 +119,19 @@ pub fn run() {
             share::export_playlist_zip,
             share::import_playlist_zip,
             extra::save_image_as,
+            extra::image_bytes_of,
+            extra::save_png,
+            video::video_download,
+            video::video_import,
+            video::video_bytes,
+            video::video_frames,
+            mini_window_menu,
+            video::video_length,
+            mixtape::mixtape_begin,
+            mixtape::mixtape_frame,
+            mixtape::mixtape_part,
+            mixtape::mixtape_finish,
+            mixtape::mixtape_cancel,
             devsync::devsync_status,
             devsync::devsync_set_config,
             devsync::devsync_projection,

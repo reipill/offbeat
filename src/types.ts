@@ -77,10 +77,27 @@ export interface Track {
   bpmManual?: boolean;
   /** Tempo analysis ran but found no steady beat. */
   bpmNone?: boolean;
+  /** Its music video (a file in the music folder). Goes along when the song is sent to another device. */
+  video?: string;
+  /** Seconds the video runs ahead of the song (for videos with an intro). */
+  videoOffset?: number;
+  /** The video's own sound (a file beside it) and length. */
+  videoAudio?: string;
+  videoMs?: number;
+  /** The parts of the video that play, one after another, in seconds. Unset: from its start. */
+  videoClips?: { from: number; to: number }[];
+  /** Keep the video but don't show it. */
+  videoOff?: boolean;
+  /** Whose sound plays with the video. Unset: the song's, unless the video is a shorter edit. */
+  videoSound?: "song" | "video";
+  /** The setup of each video this song has had on any device, by its length (see videoEdits.ts). Synced. */
+  videoEdits?: Record<string, VideoEdit>;
   /** Length of the actual audio file (may differ from the song info). */
   fileDurationMs?: number;
   /** Seconds to shift timed lyrics (positive = later), set per song. */
   lyricsOffset?: number;
+  /** Lyrics the user picked for this song: their id on LRCLIB. Unset: found automatically. */
+  lyricsPick?: number;
   /** Measured loudness in dB (for Normalize volume). */
   loudness?: number;
   /** Came from another of your devices: never downloaded automatically, only on click. */
@@ -94,6 +111,15 @@ export interface Track {
   fileVerSkipped?: string;
   /** This device asked another for the new file: "<asker>><source>@<version>" (synced). */
   fileReq?: string;
+}
+
+/** How a music video was set up, and when. */
+export interface VideoEdit {
+  offset?: number;
+  clips?: { from: number; to: number }[];
+  off?: boolean;
+  sound?: "song" | "video";
+  at: number;
 }
 
 export interface PlaylistEntry {
@@ -177,6 +203,59 @@ export interface Library {
   savedAlbums?: SavedAlbum[];
   /** Other ids of a song this library keeps under one id (see dupes.ts). */
   aliases?: Record<string, string>;
+  /** How worn each playlist and album is (see wear.ts). Synced between devices. */
+  wear?: Record<string, WearRecord>;
+  /** Mixtapes made on this device (see mixtapes.ts). */
+  mixtapes?: Mixtape[];
+}
+
+/** The parts of a cover that wear: grime, and the top, right, bottom and left edges. */
+export type WearPart = "g" | "t" | "r" | "b" | "l";
+
+export interface WearRecord {
+  /** Songs played from it, counted separately by each device (so adding them up never counts twice). */
+  n: Record<string, number>;
+  /** The total when each part was last repaired. Wear is what was played since. */
+  rep: Partial<Record<WearPart, number>>;
+  /** When it was last played or brushed clean of cobwebs (see dust.ts). */
+  d?: number;
+  /** Cobwebs from before it was last played (0..1, and when): they stay until brushed off. Not synced. */
+  w?: { v: number; at: number };
+}
+
+/** A sticker on a surface. Position is its middle, 0..1 across the surface. */
+export interface StickerPlacement {
+  id: string;
+  /** A built-in sticker's name, or "local:<path>" for an imported picture. */
+  art: string;
+  surface: StickerSurface;
+  x: number;
+  y: number;
+  /** Width in pixels (on a mixtape: in cassette units, 1000 across). */
+  size: number;
+  rot: number;
+}
+export type StickerSurface = "page" | "disc" | "bar" | "mini" | "tape";
+
+/** One pen stroke on a mixtape's label: x, y, x, y… (0..1 across the writing area). */
+export interface TapeStroke {
+  c: string;
+  w: number;
+  p: number[];
+}
+
+export interface Mixtape {
+  id: string;
+  name: string;
+  /** Minutes that fit on each side. */
+  side: number;
+  tracks: string[];
+  shell: string;
+  strokes: TapeStroke[];
+  /** Typed on the label instead of (or along with) handwriting. */
+  typed?: string;
+  stickers: StickerPlacement[];
+  createdAt: string;
 }
 
 export type AudioFormat = "m4a" | "mp3" | "opus";
@@ -230,8 +309,15 @@ export interface Settings {
   photoShuffle: boolean;
   /** Photo album view: turn the page every this many beats. */
   photoFlipBeats: number;
+  /**
+   * Photo album videos. "beat": turn on the beat like photos, and pick up where they left off
+   * next time round. "full": play to the end, turning on the last beat before it finishes.
+   */
+  photoVideoMode: "beat" | "full";
   /** The first-launch walkthrough was finished or skipped. */
   tutorialDone: boolean;
+  /** The first-visit guide on the profile page was seen. */
+  profileTourDone: boolean;
   /** Take the app's colors from the playing song's cover (own colors when nothing plays). */
   coverTheme: boolean;
   /** Leather binding texture on the background. */
@@ -240,6 +326,18 @@ export interface Settings {
   flattenFolders: boolean;
   /** Display size (zoom), 0.5 to 2. Ctrl +, Ctrl - and Ctrl 0 change it too. */
   uiScale: number;
+  /** Playlist and album covers wear with listening (see wear.ts). */
+  wear: boolean;
+  /** Playlists and albums nobody plays gather cobwebs (see dust.ts). */
+  dust: boolean;
+  /** Fetch lyrics of downloaded songs in the background, so songs can be found by a line from them. */
+  lyricsSearch: boolean;
+  /** Songs told "not now", and until when (see snooze.ts). */
+  snoozed: Record<string, number>;
+  /** Stickers on the record player, the player bar and the mini player. */
+  stickers: StickerPlacement[];
+  /** Pictures imported as stickers ("local:<path>"). */
+  stickerImports: string[];
   /** Sending to foobar2000 mobile on an iPhone. */
   iphone?: IphoneSettings;
 }
@@ -320,6 +418,10 @@ export type View =
   | { kind: "discover" }
   | { kind: "mix"; index: number }
   | { kind: "lyrics" }
+  | { kind: "mood"; ask?: boolean }
+  | { kind: "mixtapes" }
+  | { kind: "mixtape"; id: string }
+  | { kind: "profile" }
   | { kind: "settings" };
 
 // ------------------------------------------------------------------ listening stats

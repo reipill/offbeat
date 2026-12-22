@@ -5,6 +5,8 @@
 interface Job {
   id: number;
   url: string;
+  /** A video frame: only find its colors. */
+  frame?: ImageBitmap;
   /** Longest side of the copy, in pixels. */
   max: number;
   /** False for GIFs: only measure them. */
@@ -14,7 +16,16 @@ interface Job {
 const post = (msg: unknown, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(msg, transfer);
 
 self.onmessage = async (e: MessageEvent<Job>) => {
-  const { id, url, max, shrink } = e.data;
+  const { id, url, max, shrink, frame } = e.data;
+  if (frame) {
+    try {
+      post({ id, colors: mainColors(frame) });
+    } catch (err) {
+      post({ id, error: String(err) });
+    }
+    frame.close();
+    return;
+  }
   try {
     const blob = await (await fetch(url)).blob();
     const bmp = await createImageBitmap(blob);

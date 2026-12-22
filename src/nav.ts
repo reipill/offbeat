@@ -3,6 +3,7 @@
 import { albumKeyOf, libraryAlbums } from "./albums";
 import { get, getTrack, navigate, openMenu, set } from "./store";
 import { buildMenu } from "./components/TrackTable";
+import { TRACK_DRAG } from "./dragTrack";
 import type { View } from "./types";
 
 export function contextView(contextId: string | null): View | null {
@@ -11,6 +12,8 @@ export function contextView(contextId: string | null): View | null {
   if (contextId === "recent") return { kind: "recent" };
   if (contextId.startsWith("artist:")) return { kind: "artist", name: contextId.slice(7) };
   if (contextId === "discover") return { kind: "discover" };
+  if (contextId === "mood") return { kind: "mood" };
+  if (contextId.startsWith("tape:")) return get().library.mixtapes?.some((m) => m.id === contextId.slice(5)) ? { kind: "mixtape", id: contextId.slice(5) } : null;
   if (contextId.startsWith("album:")) return { kind: "album", key: contextId.slice(6) };
   if (contextId.startsWith("mix:")) return { kind: "mix", index: Number(contextId.slice(4)) };
   if (!get().library.playlists.some((p) => p.id === contextId)) return null;
@@ -38,9 +41,6 @@ export function goToPlaying() {
   navigate(v);
   focusTrack(id);
 }
-
-/** Drag type for a song dropped onto a playlist in the sidebar. */
-export const TRACK_DRAG = "application/x-offbeat-track";
 
 /**
  * The playing song (bottom left, Now Playing panel): drag it onto a playlist to add it there,

@@ -31,6 +31,10 @@ use super::pair::{self, PairError};
 use super::proto::{recv, recv_msg, send, send_blob, Frame, Msg, ProtoError, KIND_BLOB, KIND_MSG, PROTOCOL_VERSION};
 use super::store::{is_device_id, Records, State, VersionVector};
 
+/// Fields of a "pl:" record that hold a picture. "pic" is a profile picture, which may be a GIF or
+/// see-through; versions that can't show those don't know the field and never ask for them.
+const PICTURE_FIELDS: [&str; 3] = ["cover", "banner", "pic"];
+
 pub const ALPN_SYNC: &[u8] = b"offbeat/sync/1";
 pub const ALPN_PAIR: &[u8] = b"offbeat/pair/1";
 pub const ALPN_FILES: &[u8] = b"offbeat/files/1";
@@ -455,9 +459,9 @@ impl Engine {
             if !key.starts_with("pl:") {
                 continue;
             }
-            for name in ["cover", "banner"] {
+            for name in PICTURE_FIELDS {
                 if let Some(Value::String(s)) = fields.get(name).cloned() {
-                    fields.insert(name.to_string(), self.picture_to_sync(&s));
+                    fields.insert(name.to_string(), self.picture_to_sync(&s, name == "pic"));
                 }
             }
         }
@@ -472,7 +476,7 @@ impl Engine {
 
     /// "local:<path>" -> "blob:<hash>" for the app's own pictures; web URLs stay; other local
     /// files (outside the app's picture folders) aren't shared.
-    fn picture_to_sync(&self, value: &str) -> Value {
+    fn picture_to_sync(&self, value: &str, keep: bool) -> Value {
         if value.starts_with("http://") || value.starts_with("https://") {
             return json!(value);
         }
@@ -486,7 +490,7 @@ impl Engine {
         if !allowed {
             return Value::Null;
         }
-        match self.blobs.hash_of_file(&path) {
+        match if keep { self.blobs.hash_of_pic(&path) } else { self.blobs.hash_of_file(&path) } {
             Ok(h) => json!(format!("blob:{h}")),
             Err(_) => Value::Null,
         }
@@ -514,7 +518,7 @@ impl Engine {
         let mut view = self.state.lock().unwrap().library_view(only);
         for (key, fields) in view.iter_mut() {
             if key.starts_with("pl:") {
-                for name in ["cover", "banner"] {
+                for name in PICTURE_FIELDS {
                     if let Some(v) = fields.get(name).cloned() {
                         fields.insert(name.to_string(), self.picture_from_sync(&v));
                     }
@@ -1274,7 +1278,7 @@ impl Engine {
             if !k.starts_with("pl:") || s.is_deleted(k) {
                 continue;
             }
-            for name in ["cover", "banner"] {
+            for name in PICTURE_FIELDS {
                 if let Some(h) = r.get(name).and_then(|f| f.v.as_str()).and_then(|v| v.strip_prefix("blob:")) {
                     if is_hash(h) && !self.blobs.has(h) {
                         out.insert(h.to_string());

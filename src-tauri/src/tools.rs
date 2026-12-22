@@ -52,6 +52,23 @@ fn appimage_dir() -> Option<String> {
     })
 }
 
+/// The same, but it gives way to everything else, for work that runs while music plays.
+pub fn quiet_command(app: &AppHandle, program: &PathBuf) -> tokio::process::Command {
+    #[cfg(unix)]
+    for nice in ["/usr/bin/nice", "/bin/nice"] {
+        if std::path::Path::new(nice).exists() {
+            let mut cmd = command(app, &PathBuf::from(nice));
+            cmd.arg("-n").arg("15").arg(program);
+            return cmd;
+        }
+    }
+    #[allow(unused_mut)]
+    let mut cmd = command(app, program);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000 | 0x0000_4000); // no window, below normal priority
+    cmd
+}
+
 pub fn command(app: &AppHandle, program: &PathBuf) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new(program);
     // Inside an AppImage, the bundle points LD_LIBRARY_PATH (and PYTHONPATH, GStreamer paths…)

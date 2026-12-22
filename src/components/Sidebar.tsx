@@ -20,7 +20,7 @@ import {
   desyncPlaylist,
   addToPlaylist,
 } from "../actions";
-import { TRACK_DRAG } from "../nav";
+import { TRACK_DRAG } from "../dragTrack";
 import { libraryAlbums } from "../albums";
 import { albumMenuItems } from "./Cards";
 import { textMatches } from "../fuzzy";
@@ -29,9 +29,12 @@ import { Icon } from "../icons";
 import { isSynced, playlistSubtitle, plural } from "../meta";
 import { get, navigate, openMenu, set, useStore, type MenuItem } from "../store";
 import type { Folder, Playlist, SavedAlbum } from "../types";
-import { Cover, IconButton } from "./common";
+import { Cover, IconButton, moreItems } from "./common";
 import { sendMenuItem } from "./Devices";
 import { saveCoverImage, setDeviceSync } from "../actions";
+import { createMixtape } from "../mixtapes";
+import { wearTarget } from "../wear";
+import { WearLayer } from "./Wear";
 
 /** Every folder as "Parent / Child" labels, leaving out `exclude` and everything inside it. */
 export function folderChoices(exclude?: string): { id: string; label: string }[] {
@@ -68,58 +71,47 @@ let openTimer = 0;
 
 export function playlistMenuItems(p: Playlist): MenuItem[] {
   const folders = get().library.folders ?? [];
-  const items: MenuItem[] = [];
   const ids = () => p.entries.map((e) => e.trackId);
-  items.push({ label: "Play playlist", icon: "play", onClick: () => playList(p.id, ids()) });
-  items.push({ label: "Play playlist on shuffle", icon: "shuffle", onClick: () => playListShuffled(p.id, ids()) });
-  items.push({ separator: true, label: "" });
+  const liked = p.source.kind === "liked";
+  const items: MenuItem[] = [
+    { label: "Play", icon: "play", onClick: () => playList(p.id, ids()) },
+    { label: "Shuffle", icon: "shuffle", onClick: () => playListShuffled(p.id, ids()) },
+    { separator: true, label: "" },
+    { label: "Add song", icon: "plus", onClick: () => set({ dialog: { kind: "addSong", playlistId: p.id } }) },
+  ];
   if (isSynced(p)) items.push({ label: "Sync now", icon: "sync", onClick: () => resync(p.id) });
-  items.push({
-    label: p.download ? "Stop downloading playlist" : "Download playlist",
-    icon: p.download ? "downloaded" : "downloadCircle",
-    onClick: () => setPlaylistDownload(p.id, !p.download),
-  });
-  items.push({ label: "Remove downloads", icon: "trash", onClick: () => confirmRemoveDownloads(p.entries.map((e) => e.trackId)) });
-  items.push({ label: "Export as .zip", icon: "download", onClick: () => set({ dialog: { kind: "exportPlaylist", playlistId: p.id } }) });
+  items.push({ label: p.download ? "Stop downloading" : "Download", icon: p.download ? "downloaded" : "downloadCircle", onClick: () => setPlaylistDownload(p.id, !p.download) });
   const send = sendMenuItem(p);
   if (send) items.push(send);
-  if (p.coverUrl) items.push({ label: "Save cover image", icon: "image", onClick: () => saveCoverImage(p) });
-  if (get().sync?.inGroup) {
+  if (!liked) {
     items.push({
-      label: p.noDeviceSync ? "Sync to my devices" : "Keep off my other devices",
-      icon: p.noDeviceSync ? "sync" : "unlink",
-      onClick: () => setDeviceSync(p.id, !!p.noDeviceSync),
+      label: "Move to folder",
+      icon: "folder",
+      submenu: [
+        { label: "New folder", icon: "folderPlus", onClick: () => movePlaylistToFolder(p.id, createFolder()) },
+        ...(p.folderId ? [{ label: "Remove from folder", icon: "minus", onClick: () => movePlaylistToFolder(p.id, undefined) }] : []),
+        ...(folders.length ? [{ separator: true, label: "" }] : []),
+        ...folderChoices().filter((f) => f.id !== p.folderId).map((f) => ({ label: f.label, onClick: () => movePlaylistToFolder(p.id, f.id) })),
+      ],
     });
   }
-  items.push({ separator: true, label: "" });
-  items.push({ label: "Add song", icon: "plus", onClick: () => set({ dialog: { kind: "addSong", playlistId: p.id } }) });
-  items.push({ label: "Import music files", icon: "import", onClick: () => importMusic("files", p.id) });
-  if (p.source.kind === "liked") return items;
-  items.push({ separator: true, label: "" });
-  if (isSynced(p)) {
-    items.push({ label: "De-sync from Spotify Playlist", icon: "unlink", onClick: () => desyncPlaylist(p.id) });
-  } else {
-    items.push({ label: "Sync with Spotify Playlist", icon: "sync", onClick: () => set({ dialog: { kind: "syncPlaylist", playlistId: p.id } }) });
+  const more: MenuItem[] = [
+    { label: "Make a mixtape", icon: "cassette", onClick: () => createMixtape(p.name, ids()) },
+    { label: "Import music files", icon: "import", onClick: () => importMusic("files", p.id) },
+    { label: "Export as .zip", icon: "download", onClick: () => set({ dialog: { kind: "exportPlaylist", playlistId: p.id } }) },
+  ];
+  if (p.coverUrl) more.push({ label: "Save cover image", icon: "image", onClick: () => saveCoverImage(p) });
+  if (!liked) {
+    more.push(
+      isSynced(p)
+        ? { label: "Stop syncing with Spotify", icon: "unlink", onClick: () => desyncPlaylist(p.id) }
+        : { label: "Sync with a Spotify playlist", icon: "sync", onClick: () => set({ dialog: { kind: "syncPlaylist", playlistId: p.id } }) },
+    );
   }
-  items.push({
-    label: "Move to folder",
-    icon: "folder",
-    submenu: [
-      {
-        label: "New folder",
-        icon: "folderPlus",
-        onClick: () => {
-          const f = createFolder();
-          movePlaylistToFolder(p.id, f);
-        },
-      },
-      ...(p.folderId ? [{ label: "Remove from folder", icon: "minus", onClick: () => movePlaylistToFolder(p.id, undefined) }] : []),
-      ...(folders.length ? [{ separator: true, label: "" }] : []),
-      ...folderChoices().filter((f) => f.id !== p.folderId).map((f) => ({ label: f.label, onClick: () => movePlaylistToFolder(p.id, f.id) })),
-    ],
-  });
-  items.push({ separator: true, label: "" });
-  items.push({ label: "Delete playlist", icon: "trash", danger: true, onClick: () => deletePlaylist(p.id) });
+  if (get().sync?.inGroup) more.push({ label: p.noDeviceSync ? "Sync to my devices" : "Keep off my other devices", icon: p.noDeviceSync ? "sync" : "unlink", onClick: () => setDeviceSync(p.id, !!p.noDeviceSync) });
+  more.push({ label: "Remove downloads", icon: "trash", onClick: () => confirmRemoveDownloads(ids()) });
+  items.push(...moreItems(more));
+  if (!liked) items.push({ separator: true, label: "" }, { label: "Delete playlist", icon: "trash", danger: true, onClick: () => deletePlaylist(p.id) });
   return items;
 }
 
@@ -183,7 +175,7 @@ export function Sidebar() {
 
   const onDragOver = (e: React.DragEvent, id: string, kind: "playlist" | "folder") => {
     if (!drag && e.dataTransfer.types.includes(TRACK_DRAG)) {
-      // The playing song dragged from the player: drop it on a playlist to add it.
+      // Songs dragged from a list, or the playing one from the player: drop it on a playlist to add it.
       if (kind !== "playlist") return;
       e.preventDefault();
       e.stopPropagation();
@@ -205,7 +197,7 @@ export function Sidebar() {
     e.stopPropagation();
     const trackId = !drag ? e.dataTransfer.getData(TRACK_DRAG) : "";
     if (trackId && hint) {
-      addToPlaylist(hint.id, [trackId]);
+      addToPlaylist(hint.id, trackId.split("\n"));
       setHint(null);
       return;
     }
@@ -263,7 +255,10 @@ export function Sidebar() {
         }}
         {...dragProps("playlist", p.id)}
       >
-        <Cover url={p.coverUrl} seed={p.id} size={48} crop={p.coverCrop} />
+        <span className="wear-wrap">
+          <Cover url={p.coverUrl} seed={p.id} size={48} crop={p.coverCrop} />
+          <WearLayer target={wearTarget(p.id, library)} radius={4} />
+        </span>
         <div className="library-item-text">
           <span className="library-item-name">{p.name}</span>
           <span className="library-item-sub">
@@ -365,7 +360,10 @@ export function Sidebar() {
         ]);
       }}
     >
-      <Cover url={a.cover} seed={a.key} size={48} />
+      <span className="wear-wrap">
+        <Cover url={a.cover} seed={a.key} size={48} />
+        <WearLayer target={`a|${a.key}`} radius={4} />
+      </span>
       <div className="library-item-text">
         <span className="library-item-name">{a.name}</span>
         <span className="library-item-sub">Album · {a.artist}</span>
@@ -379,6 +377,10 @@ export function Sidebar() {
         <button className={`nav-item ${view.kind === "home" ? "active" : ""}`} onClick={() => navigate({ kind: "home" })}>
           <Icon name="home" size={24} />
           <span>Home</span>
+        </button>
+        <button className={`nav-item ${view.kind === "mixtapes" || view.kind === "mixtape" ? "active" : ""}`} onClick={() => navigate({ kind: "mixtapes" })}>
+          <Icon name="cassette" size={24} />
+          <span>Mixtapes</span>
         </button>
         <button className={`nav-item ${view.kind === "settings" ? "active" : ""}`} data-tour="settings" onClick={() => navigate({ kind: "settings" })}>
           <Icon name="gear" size={24} />
@@ -427,9 +429,12 @@ export function Sidebar() {
               onClick={() => navigate({ kind: "playlist", id: liked.id })}
               onContextMenu={(e) => (e.preventDefault(), openMenu(e, playlistMenuItems(liked)))}
             >
-              <div className="cover cover-liked" style={{ width: 48, height: 48, minWidth: 48, borderRadius: 4 }}>
-                <Icon name="heart" size={20} />
-              </div>
+              <span className="wear-wrap">
+                <div className="cover cover-liked" style={{ width: 48, height: 48, minWidth: 48, borderRadius: 4 }}>
+                  <Icon name="heart" size={20} />
+                </div>
+                <WearLayer target="p|liked" radius={4} />
+              </span>
               <div className="library-item-text">
                 <span className="library-item-name">Liked Songs</span>
                 <span className="library-item-sub">

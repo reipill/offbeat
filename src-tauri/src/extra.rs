@@ -45,6 +45,32 @@ fn rgb_to_hsv(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
     (h, s, max)
 }
 
+/// A picture's bytes, for drawing it into an image the app makes (web pictures drawn directly
+/// would block saving the result).
+#[tauri::command]
+pub async fn image_bytes_of(src: String) -> Result<tauri::ipc::Response, String> {
+    let bytes = image_bytes(&src).await?;
+    // Only real pictures, never other files.
+    image::guess_format(&bytes).map_err(|_| "That isn't a picture")?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Saves a PNG the app drew to where the user chose (in the "path" header, percent-encoded).
+#[tauri::command]
+pub fn save_png(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let raw = request.headers().get("path").and_then(|v| v.to_str().ok()).ok_or("No file name")?;
+    let mut path = url::form_urlencoded::parse(format!("p={raw}").as_bytes()).next().map(|(_, v)| v.into_owned()).ok_or("No file name")?;
+    if !path.to_lowercase().ends_with(".png") {
+        path.push_str(".png");
+    }
+    let bytes = crate::mixtape::body_bytes(request.body())?;
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err("That isn't a PNG".into());
+    }
+    std::fs::write(&path, bytes).map_err(|e| format!("Couldn't save the picture: {e}"))?;
+    Ok(path)
+}
+
 /// The cover's most prominent vivid color as "#rrggbb" (Spotify-style header color).
 #[tauri::command]
 pub async fn image_color(src: String) -> Result<String, String> {
@@ -85,6 +111,56 @@ pub async fn image_color(src: String) -> Result<String, String> {
         (c[1] * 255.0).round() as u8,
         (c[2] * 255.0).round() as u8
     ))
+}
+
+/// Up to three of the cover's main colors that are clearly different from each other, most
+/// prominent first (for a song's colored vinyl).
+#[tauri::command]
+pub async fn image_palette(src: String) -> Result<Vec<String>, String> {
+    let bytes = image_bytes(&src).await?;
+    let img = image::load_from_memory(&bytes).map_err(|e| format!("Couldn't decode image: {e}"))?;
+    Ok(palette_of(&img.thumbnail(64, 64).to_rgb8()))
+}
+
+fn palette_of(img: &image::RgbImage) -> Vec<String> {
+    // 24 hues, then black, grey and white.
+    let mut weight = [0f32; 27];
+    let mut sum = [[0f32; 3]; 27];
+    for p in img.pixels() {
+        let (r, g, b) = (p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0);
+        let (h, s, v) = rgb_to_hsv(r, g, b);
+        let (i, w) = if v < 0.16 {
+            (24, 0.22)
+        } else if s < 0.16 {
+            (if v > 0.75 { 26 } else { 25 }, 0.22)
+        } else {
+            (((h / 15.0) as usize).min(23), s * (0.35 + v))
+        };
+        weight[i] += w;
+        for (k, c) in [r, g, b].into_iter().enumerate() {
+            sum[i][k] += c * w;
+        }
+    }
+    let total: f32 = weight.iter().sum::<f32>().max(1e-6);
+    let mut order: Vec<usize> = (0..27).collect();
+    order.sort_by(|a, b| weight[*b].total_cmp(&weight[*a]));
+    let mut picked: Vec<usize> = Vec::new();
+    for i in order {
+        if picked.len() == 3 || weight[i] / total < 0.03 {
+            break;
+        }
+        let near = |a: usize, b: usize| a < 24 && b < 24 && (a.abs_diff(b)).min(24 - a.abs_diff(b)) < 2;
+        if !picked.iter().any(|p| near(*p, i)) {
+            picked.push(i);
+        }
+    }
+    picked
+        .into_iter()
+        .map(|i| {
+            let c = |k: usize| (sum[i][k] / weight[i] * 255.0).round() as u8;
+            format!("#{:02x}{:02x}{:02x}", c(0), c(1), c(2))
+        })
+        .collect()
 }
 
 // ------------------------------------------------------------------ raw bytes
@@ -139,7 +215,7 @@ pub fn list_images(dir: String) -> Result<Vec<String>, String> {
         .filter(|p| p.is_file())
         .filter(|p| {
             let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-            matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "avif")
+            matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "avif" | "mp4" | "webm" | "mov" | "m4v")
         })
         .map(|p| p.to_string_lossy().into_owned())
         .collect();

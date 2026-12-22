@@ -10,9 +10,11 @@ import { get, navigate, openMenu, updateSettings, useStore } from "../store";
 import type { Track } from "../types";
 import { ArtistLinks } from "./ArtistView";
 import { Cover, IconButton, Toggle, useCoverColor } from "./common";
-import { albumMenuItems, AlbumCard, Card, DiscoverArt, FolderCard, MixArt, PlaylistCard, playlistsUnder } from "./Cards";
+import { albumMenuItems, AlbumCard, AlbumDust, AlbumPageDust, Card, DiscoverArt, FolderCard, MixArt, PlaylistCard, playlistsUnder } from "./Cards";
 import { useFocusRow } from "./TrackTable";
 import { Header, PlayButton } from "./PlaylistView";
+import { ListBadge } from "./Pressing";
+import { RepairButton, WearLayer } from "./Wear";
 import { buildMenu, TrackTable } from "./TrackTable";
 
 // ------------------------------------------------------------------ album
@@ -39,6 +41,7 @@ export function AlbumView({ albumKey }: { albumKey: string }) {
   const [list, setList] = useState<CatalogTrack[] | null | undefined>(undefined);
   const color = useCoverColor(album?.cover, albumKey);
   const saved = useStore((s) => !!s.library.savedAlbums?.some((a) => a.key === albumKey));
+  useStore((s) => s.devWear);
   const tableRef = useFocusRow(list);
 
   useEffect(() => {
@@ -110,8 +113,16 @@ export function AlbumView({ albumKey }: { albumKey: string }) {
       <Header
         kind="Album"
         title={album.name}
+        over={<AlbumPageDust albumKey={album.key} />}
         color={color}
-        cover={<Cover url={album.cover} seed={album.key} size={208} radius={6} className="header-cover" />}
+        cover={
+          <>
+            <Cover url={album.cover} seed={album.key} size={208} radius={6} className="header-cover" />
+            <WearLayer target={`a|${album.key}`} />
+            <AlbumDust albumKey={album.key} page />
+            <ListBadge target={`a|${album.key}`} kind="album" id={album.key} size={34} />
+          </>
+        }
         subtitle={
           <>
             <strong>
@@ -136,6 +147,7 @@ export function AlbumView({ albumKey }: { albumKey: string }) {
             className={saved ? "saved-toggle on" : "saved-toggle"}
             onClick={() => toggleSaveAlbum(album)}
           />
+          <RepairButton job={{ target: `a|${album.key}`, name: album.name, cover: album.cover, seed: album.key }} />
           <IconButton icon="more" label="More options" size={26} onClick={(e) => openMenu(e, menu())} />
           {missing.length > 0 && (
             <IconButton icon="downloadCircle" label={`Download the ${plural(missing.length, "missing song")}`} size={30} onClick={() => missing.forEach((r) => addCatalogTrack(r.c))} />
@@ -389,7 +401,7 @@ export function LibraryView() {
   const albums = libraryAlbums(library);
   const savedAlbums = [...(library.savedAlbums ?? [])].sort((a, b) => b.savedAt.localeCompare(a.savedAt));
   return (
-    <div className="view grid-page">
+    <div className={`view grid-page`}>
       <div className="grid-head">
         <h1 className="page-title">Your Library</h1>
         {(library.folders?.length ?? 0) > 0 && <FlattenToggle />}
@@ -457,7 +469,7 @@ export function FolderView({ id }: { id: string }) {
   const subfolders = flat ? [] : allSub;
   const parent = (allFolders ?? []).find((f) => f.id === folder.parentId);
   return (
-    <div className="view grid-page">
+    <div className={`view grid-page`}>
       <div className="kicker">
         {parent ? (
           <button className="link-text" onClick={() => navigate({ kind: "folder", id: parent.id })}>

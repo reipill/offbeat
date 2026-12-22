@@ -94,7 +94,7 @@ struct ExportProgress {
     total: usize,
 }
 
-fn safe_name(s: &str, max: usize) -> String {
+pub fn safe_name(s: &str, max: usize) -> String {
     let cleaned: String = s
         .chars()
         .map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c })
@@ -104,7 +104,7 @@ fn safe_name(s: &str, max: usize) -> String {
     if cut.is_empty() { "Untitled".into() } else { cut }
 }
 
-fn unique_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+pub fn unique_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
     let mut p = dir.join(format!("{stem}.{ext}"));
     let mut n = 2;
     while p.exists() {

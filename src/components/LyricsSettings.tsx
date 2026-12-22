@@ -1,3 +1,4 @@
+import { Select } from "./Select";
 import { useState } from "react";
 import { clearLyricsCache } from "../lyrics";
 import { Icon } from "../icons";
@@ -35,6 +36,15 @@ export function LyricsSettings() {
         </div>
         <div className="settings-control">
           <Toggle checked={settings.saveLyrics} onChange={(v) => updateSettings({ saveLyrics: v })} label="Save lyrics" />
+        </div>
+      </div>
+      <div className="settings-row">
+        <div className="settings-label">
+          <span>Search by lyrics</span>
+          <small>Lets you find songs in the search bar by a line from them. Offbeat looks up lyrics for your downloaded songs in the background, using the sources below.</small>
+        </div>
+        <div className="settings-control">
+          <Toggle checked={settings.lyricsSearch} onChange={(v) => updateSettings({ lyricsSearch: v })} label="Search by lyrics" />
         </div>
       </div>
 
@@ -75,11 +85,16 @@ export function LyricsSettings() {
           <div className="input-row">
             <label className="field" style={{ flex: 1 }}>
               <span>Response format</span>
-              <select value={draft.format} onChange={(e) => setDraft({ ...draft, format: e.target.value as LyricsSource["format"] })}>
-                <option value="lrclib">LRCLIB-style JSON (syncedLyrics / plainLyrics)</option>
-                <option value="json">JSON with a lyrics field</option>
-                <option value="text">Plain text or LRC</option>
-              </select>
+              <Select<LyricsSource["format"]>
+                label="Format"
+                value={draft.format}
+                onChange={(format) => setDraft({ ...draft, format })}
+                options={[
+                  { value: "lrclib", label: "LRCLIB-style JSON (syncedLyrics / plainLyrics)" },
+                  { value: "json", label: "JSON with a lyrics field" },
+                  { value: "text", label: "Plain text or LRC" },
+                ]}
+              />
             </label>
             {draft.format === "json" && (
               <label className="field" style={{ flex: 1 }}>

@@ -83,7 +83,7 @@ fn score(q: &MatchQuery, title: &str, channel: &str, duration: Option<f64>) -> f
     s
 }
 
-fn tail(stderr: &[u8]) -> String {
+pub fn tail(stderr: &[u8]) -> String {
     let text = String::from_utf8_lossy(stderr);
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     let err = lines.iter().rev().find(|l| l.contains("ERROR")).copied();

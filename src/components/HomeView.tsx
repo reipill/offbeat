@@ -13,6 +13,8 @@ import type { Recap, RecentItem } from "../types";
 import { AlbumCard, Card, DiscoverArt, MixArt, PlaylistArt, PlaylistCard, Shelf } from "./Cards";
 import { Cover, IconButton, useCoverColor } from "./common";
 import { useDiscover } from "./Collections";
+import { CupcakeButton } from "./CupcakeButton";
+import { WearLayer } from "./Wear";
 
 function useGenreVersion() {
   const [v, setV] = useState(0);
@@ -207,7 +209,7 @@ function Shortcuts() {
       if (p) push(p.id, <Shortcut key={p.id} art={<PlaylistArt p={p} />} title={p.name} onClick={() => navigate({ kind: "playlist", id: p.id })} onPlay={() => playList(p.id, p.entries.map((e) => e.trackId))} />);
     } else if (r.kind === "album") {
       const a = albums.get(r.id);
-      if (a) push(a.key, <Shortcut key={a.key} art={<Cover url={a.cover} seed={a.key} size={0} radius={0} className="fill" />} title={a.name} onClick={() => navigate({ kind: "album", key: a.key })} onPlay={() => playList(`album:${a.key}`, a.trackIds)} />);
+      if (a) push(a.key, <Shortcut key={a.key} art={<><Cover url={a.cover} seed={a.key} size={0} radius={0} className="fill" /><WearLayer target={`a|${a.key}`} radius={0} /></>} title={a.name} onClick={() => navigate({ kind: "album", key: a.key })} onPlay={() => playList(`album:${a.key}`, a.trackIds)} />);
     }
   }
   for (const p of library.playlists) {
@@ -297,6 +299,7 @@ export function HomeView() {
   return (
     <div className="view home">
       <div className="home-toolbar">
+        <CupcakeButton />
         {(active > 0 || failed > 0) && (
           <div className="home-status">
             {active > 0 && (

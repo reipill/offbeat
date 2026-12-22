@@ -10,9 +10,14 @@ import { addToQueue, playList, playListShuffled } from "../player";
 import { get, navigate, openMenu, set, toast, useStore, type MenuItem } from "../store";
 import { hslHex } from "../theme";
 import type { Folder, Playlist } from "../types";
-import { Cover, CroppedImage } from "./common";
+import { Cover, CroppedImage, moreItems } from "./common";
 import { ArtistLinks } from "./ArtistView";
 import { playlistMenuItems } from "./Sidebar";
+import { wearTarget } from "../wear";
+import { createMixtape } from "../mixtapes";
+import { WearLayer } from "./Wear";
+import { DustLayer, DustPage } from "./Dust";
+import { ListBadge } from "./Pressing";
 
 export function Card({
   art,
@@ -55,15 +60,41 @@ export function Card({
   );
 }
 
+/** What decides how dusty a playlist is. */
+export const playlistDust = (p: Playlist) => ({ target: wearTarget(p.id), kind: "playlist" as const, id: p.id, born: p.createdAt });
+/** Only albums saved to Your Library gather dust before they've ever been played. */
+export function AlbumDust({ albumKey, page = false }: { albumKey: string; page?: boolean }) {
+  const born = useStore((s) => s.library.savedAlbums?.find((a) => a.key === albumKey)?.savedAt);
+  return <DustLayer target={`a|${albumKey}`} kind="album" id={albumKey} born={born} brush={page} />;
+}
+
+/** The cobwebs on an album page's header. */
+export function AlbumPageDust({ albumKey }: { albumKey: string }) {
+  const born = useStore((s) => s.library.savedAlbums?.find((a) => a.key === albumKey)?.savedAt);
+  return <DustPage target={`a|${albumKey}`} kind="album" id={albumKey} born={born} />;
+}
+
 export function PlaylistArt({ p }: { p: Playlist }) {
   if (p.source.kind === "liked" && !p.coverUrl) {
     return (
-      <div className="cover cover-liked" style={{ width: "100%", aspectRatio: "1", borderRadius: 6 }}>
-        <Icon name="heart" size={48} />
-      </div>
+      <>
+        <div className="cover cover-liked" style={{ width: "100%", aspectRatio: "1", borderRadius: 6 }}>
+          <Icon name="heart" size={48} />
+        </div>
+        <WearLayer target={wearTarget(p.id)} />
+        <DustLayer {...playlistDust(p)} />
+        <ListBadge target={wearTarget(p.id)} kind="playlist" id={p.id} />
+      </>
     );
   }
-  return <Cover url={p.coverUrl} seed={p.id} size={0} radius={6} className="fill" crop={p.coverCrop} />;
+  return (
+    <>
+      <Cover url={p.coverUrl} seed={p.id} size={0} radius={6} className="fill" crop={p.coverCrop} />
+      <WearLayer target={wearTarget(p.id)} />
+      <DustLayer {...playlistDust(p)} />
+      <ListBadge target={wearTarget(p.id)} kind="playlist" id={p.id} />
+    </>
+  );
 }
 
 export function PlaylistCard({ p, sub }: { p: Playlist; sub?: ReactNode }) {
@@ -84,21 +115,28 @@ export function albumMenuItems(a: AlbumInfo): MenuItem[] {
   const ctx = `album:${a.key}`;
   const saved = isAlbumSaved(a.key);
   const items: MenuItem[] = [];
-  if (a.trackIds.length) {
-    items.push({ label: "Play album", icon: "play", onClick: () => playList(ctx, a.trackIds) });
-    items.push({ label: "Play album on shuffle", icon: "shuffle", onClick: () => playListShuffled(ctx, a.trackIds) });
+  const songs = a.trackIds.length > 0;
+  if (songs) {
+    items.push({ label: "Play", icon: "play", onClick: () => playList(ctx, a.trackIds) });
+    items.push({ label: "Shuffle", icon: "shuffle", onClick: () => playListShuffled(ctx, a.trackIds) });
     items.push({ label: "Add to queue", icon: "queue", onClick: () => addToQueue(a.trackIds) });
     items.push({ separator: true, label: "" });
   }
   items.push({ label: saved ? "Remove from Your Library" : "Save to Your Library", icon: saved ? "checkCircle" : "plus", onClick: () => toggleSaveAlbum(a) });
-  items.push({ label: "Download whole album", icon: "downloadCircle", onClick: () => downloadWholeAlbum(a) });
   items.push({ label: "Go to artist", icon: "user", onClick: () => navigate({ kind: "artist", name: a.artist }) });
-  if (a.trackIds.length) {
-    items.push({ separator: true, label: "" });
-    items.push({ label: "Export as .zip", icon: "download", onClick: () => set({ dialog: { kind: "exportAlbum", albumKey: a.key } }) });
-    const send = sendTracksMenuItem(a.trackIds);
-    if (send) items.push(send);
-  }
+  const send = songs ? sendTracksMenuItem(a.trackIds) : null;
+  if (send) items.push(send);
+  items.push(
+    ...moreItems([
+      { label: "Download whole album", icon: "downloadCircle", onClick: () => downloadWholeAlbum(a) },
+      ...(songs
+        ? [
+            { label: "Make a mixtape", icon: "cassette", onClick: () => createMixtape(a.name, a.trackIds) },
+            { label: "Export as .zip", icon: "download", onClick: () => set({ dialog: { kind: "exportAlbum", albumKey: a.key } }) },
+          ]
+        : []),
+    ]),
+  );
   return items;
 }
 
@@ -127,7 +165,14 @@ export function AlbumCard({ a, sub }: { a: AlbumInfo; sub?: ReactNode }) {
   return (
     <Card
       onContextMenu={(e) => (e.preventDefault(), openMenu(e, albumMenuItems(a)))}
-      art={<Cover url={a.cover} seed={a.key} size={0} radius={6} className="fill" />}
+      art={
+        <>
+          <Cover url={a.cover} seed={a.key} size={0} radius={6} className="fill" />
+          <WearLayer target={`a|${a.key}`} />
+          <AlbumDust albumKey={a.key} />
+          <ListBadge target={`a|${a.key}`} kind="album" id={a.key} />
+        </>
+      }
       title={a.name}
       sub={
         sub ?? (

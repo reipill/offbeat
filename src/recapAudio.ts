@@ -1,7 +1,7 @@
 // Music for recap stories. Plays on its own player (the main queue is paused, then resumed when
 // the recap closes) through an "old tape deck" chain: narrow band, warm saturation, wow and
 // flutter, and a bed of hiss and vinyl-ish crackle. Songs change with a tape-stop / tape-start.
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { fileUrl } from "./audiofile";
 import { get } from "./store";
 
 export interface TapeStyle {
@@ -185,7 +185,9 @@ export async function playStorySong(trackId: string | undefined, style: TapeStyl
     if (my !== token) return;
   }
   current = trackId!;
-  c.el.src = convertFileSrc(t.filePath);
+  const url = await fileUrl(t.filePath);
+  if (my !== token) return;
+  c.el.src = url;
   await new Promise<void>((resolve) => {
     const done = () => (c.el.removeEventListener("loadedmetadata", done), resolve());
     c.el.addEventListener("loadedmetadata", done);

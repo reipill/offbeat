@@ -7,7 +7,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { effectiveMeta, fileStem, uid } from "./meta";
 import { ask, get, mutateLibrary, set, toast, useStore } from "./store";
-import type { Folder, Library, Playlist, PlaylistEntry, Source, SourceTrack, Track, YearStats } from "./types";
+import type { Folder, Library, Playlist, PlaylistEntry, Source, SourceTrack, Track, WearPart, WearRecord, YearStats } from "./types";
+import { applySharedProfile, profilePictures, projectProfile } from "./profileSync";
+import { cleanVideoEdit, editsFor, mergeVideoEdits, videoEditsOf } from "./videoEdits";
 import { canonicalId, mergeDuplicates, normText, sameSong } from "./dupes";
 
 // ------------------------------------------------------------------ types from Rust
@@ -60,6 +62,8 @@ interface OfferSong {
   duration_ms: number;
   size: number;
   ext: string;
+  /** Its music video, when the sender has one (and a version of Offbeat that sends them). */
+  video?: { size: number; audio_size: number | null; ms: number | null; setup?: unknown } | null;
 }
 
 type Fields = Record<string, unknown>;
@@ -170,6 +174,13 @@ export function syncIdOf(p: Playlist): string {
 const orNull = <T,>(v: T | undefined): T | null => (v === undefined ? null : v);
 /** Saved albums are sent as "pl:album|<album key>" records. */
 const ALBUM_PREFIX = "album|";
+/** Wear of a playlist or album is sent as "pl:wear|<target>" records (see wear.ts). */
+const WEAR_PREFIX = "wear|";
+const WEAR_PARTS: WearPart[] = ["g", "t", "r", "b", "l"];
+/** Field a device's own play count goes in (field names are short, so only the start of its id). */
+const wearField = (device: string) => `n:${device.slice(0, 24)}`;
+/** Longest record key other devices accept, in bytes. */
+const MAX_KEY = 300;
 const webOnly = (url: string | undefined) => (url && /^https?:\/\//.test(url) ? url : null);
 
 function stripSource(src: SourceTrack): SourceTrack {
@@ -206,11 +217,24 @@ function trackRecord(t: Track): Fields {
     ov,
     rt: orNull(t.rating),
     lo: orNull(t.lyricsOffset),
+    lp: orNull(t.lyricsPick),
     mt: t.match?.manual ? t.match : null,
     bpm: t.bpmManual && t.bpm ? t.bpm : null,
     fv: orNull(t.fileVer),
     rq: orNull(t.fileReq),
+    // How its music videos are set up, one field for each (see videoEdits.ts).
+    ...Object.fromEntries(Object.entries(videoEditsOf(t)).map(([k, e]) => [`v:${k}`, e])),
   };
+}
+
+/** The music video setups in a song's record. */
+function videoEditsIn(f: Fields) {
+  const out: NonNullable<Track["videoEdits"]> = {};
+  for (const [name, v] of Object.entries(f)) {
+    const e = /^v:\d{1,6}$/.test(name) ? cleanVideoEdit(v) : null;
+    if (e) out[name.slice(2)] = e;
+  }
+  return out;
 }
 
 /** Records for everything that syncs, plus the playlists kept off sync. Also returns entry
@@ -245,7 +269,52 @@ function project(lib: Library): { records: Records; skip: string[]; positions: M
   for (const a of lib.savedAlbums ?? []) {
     records[`pl:${ALBUM_PREFIX}${a.key}`] = { del: false, kind: "album", name: a.name, artist: a.artist, cover: orNull(webOnly(a.cover) ? a.cover : undefined), at: a.savedAt };
   }
+  // How worn covers are. Each device writes only its own count. Like saved albums, these travel as
+  // playlist records of a kind older versions skip.
+  const me = get().sync?.me;
+  const here = new Set(lib.playlists.filter((p) => !p.noDeviceSync).map((p) => `p|${syncIdOf(p)}`));
+  for (const p of lib.playlists) if (p.noDeviceSync) skip.push(`${WEAR_PREFIX}p|${syncIdOf(p)}`);
+  for (const [target, w] of Object.entries(lib.wear ?? {})) {
+    if (target.startsWith("p|") && !here.has(target)) continue;
+    const key = `pl:${WEAR_PREFIX}${target}`;
+    if (new TextEncoder().encode(key).length > MAX_KEY) continue;
+    const rec: Fields = { del: false, kind: "wear" };
+    for (const [device, n] of Object.entries(w.n)) {
+      const f = device === "here" ? (me ? wearField(me) : null) : wearField(device);
+      if (f) rec[f] = ((rec[f] as number) ?? 0) + n;
+    }
+    for (const part of WEAR_PARTS) if (w.rep[part]) rec[`r:${part}`] = w.rep[part];
+    // When it was last played or dusted off, on any device.
+    if (w.d) rec["r:d"] = w.d;
+    records[key] = rec;
+  }
+  Object.assign(records, projectProfile());
   return { records, skip, positions };
+}
+
+/** Another device's wear added to this one's: the highest count seen from each device wins. */
+function mergeWear(cur: WearRecord | undefined, f: Fields): WearRecord {
+  const me = get().sync?.me;
+  const out: WearRecord = { n: { ...cur?.n }, rep: { ...cur?.rep }, d: cur?.d, w: cur?.w };
+  if (me && out.n.here) {
+    out.n[me] = (out.n[me] ?? 0) + out.n.here;
+    delete out.n.here;
+  }
+  for (const [name, v] of Object.entries(f)) {
+    const n = num(v);
+    if (n === undefined || n < 0) continue;
+    if (name.startsWith("n:")) {
+      const short = name.slice(2);
+      const device = Object.keys(out.n).find((d) => d.startsWith(short)) ?? (me?.startsWith(short) ? me : short);
+      out.n[device] = Math.max(out.n[device] ?? 0, n);
+    } else if (name === "r:d") {
+      out.d = Math.max(out.d ?? 0, n);
+    } else if (name.startsWith("r:")) {
+      const part = name.slice(2) as WearPart;
+      if (WEAR_PARTS.includes(part)) out.rep[part] = Math.max(out.rep[part] ?? 0, n);
+    }
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------ records -> library
@@ -306,6 +375,7 @@ async function applyRemote(recs: Records) {
   const lib0 = get().library;
   const removedTracks: string[] = [];
   const retag: string[] = [];
+  const videoChanged: string[] = [];
   const keys = Object.keys(recs);
   if (!keys.length) return;
 
@@ -324,15 +394,17 @@ async function applyRemote(recs: Records) {
     if (canonicalId(lib, id) !== id) continue;
     const cur = lib.tracks[id];
     if (!cur) {
-      lib.tracks[id] = { id, source: src, fallback: {}, overrides: ov, status: "pending", addedAt: new Date().toISOString(), fromDevice: true, rating: num(f.rt), lyricsOffset: num(f.lo), fileVer: str(f.fv), fileReq: str(f.rq) };
+      lib.tracks[id] = { id, source: src, fallback: {}, overrides: ov, status: "pending", addedAt: new Date().toISOString(), fromDevice: true, rating: num(f.rt), lyricsOffset: num(f.lo), lyricsPick: num(f.lp), fileVer: str(f.fv), fileReq: str(f.rq) };
+      lib.tracks[id] = mergeVideoEdits(lib.tracks[id], videoEditsIn(f));
     } else {
-      const next: Track = { ...cur, source: { ...cur.source, ...src, coverUrl: src.coverUrl ?? cur.source.coverUrl }, overrides: ov, rating: num(f.rt), lyricsOffset: num(f.lo) };
+      const next: Track = { ...cur, source: { ...cur.source, ...src, coverUrl: src.coverUrl ?? cur.source.coverUrl }, overrides: ov, rating: num(f.rt), lyricsOffset: num(f.lo), lyricsPick: num(f.lp) };
       if ("fv" in f) next.fileVer = str(f.fv);
       if ("rq" in f) next.fileReq = str(f.rq);
       if (num(f.bpm)) Object.assign(next, { bpm: num(f.bpm), bpmManual: true });
       if (f.mt && typeof f.mt === "object" && typeof (f.mt as any).videoId === "string") next.match = f.mt as Track["match"];
       if (JSON.stringify(cur.overrides) !== JSON.stringify(ov) && cur.filePath) retag.push(id);
-      lib.tracks[id] = next;
+      lib.tracks[id] = mergeVideoEdits(next, videoEditsIn(f));
+      if (lib.tracks[id] !== next && next.video) videoChanged.push(id);
     }
   }
 
@@ -361,8 +433,17 @@ async function applyRemote(recs: Records) {
     lib.savedAlbums = saved;
   }
 
+  if (applySharedProfile(recs)) forceProjection();
+
+  // Wear.
+  for (const key of keys.filter((k) => k.startsWith(`pl:${WEAR_PREFIX}`))) {
+    const target = key.slice(3 + WEAR_PREFIX.length);
+    if (lib0.playlists.some((p) => p.noDeviceSync && `p|${syncIdOf(p)}` === target)) continue;
+    lib.wear = { ...lib.wear, [target]: mergeWear(lib.wear?.[target], recs[key]) };
+  }
+
   // Playlists.
-  for (const key of keys.filter((k) => k.startsWith("pl:") && !k.startsWith(`pl:${ALBUM_PREFIX}`))) {
+  for (const key of keys.filter((k) => k.startsWith("pl:") && !k.startsWith(`pl:${ALBUM_PREFIX}`) && !k.startsWith(`pl:${WEAR_PREFIX}`) && !k.startsWith("pl:profile|"))) {
     const sid = key.slice(3);
     const f = recs[key];
     const existing = bySid.get(sid);
@@ -460,6 +541,10 @@ async function applyRemote(recs: Records) {
   // Two devices may have the same song under different ids: keep one.
   await mergeSameSongs();
 
+  if (videoChanged.length) {
+    const { soundChanged } = await import("./player");
+    videoChanged.forEach((id) => void soundChanged(id));
+  }
   if (retag.length) {
     const { writeTagsFor } = await import("./downloads");
     for (const id of retag) writeTagsFor(id).catch(() => {});
@@ -613,6 +698,12 @@ export async function flushProjection() {
   await sendProjection();
 }
 
+/** Sends everything again even though the library itself didn't change (the profile did). */
+function forceProjection() {
+  lastLibrary = null;
+  scheduleProjection();
+}
+
 function scheduleProjection() {
   window.clearTimeout(projectTimer);
   projectTimer = window.setTimeout(sendProjection, 1500);
@@ -703,7 +794,7 @@ export function sendableTracks(ids: string[]) {
     .filter((t): t is Track => !!t?.filePath && t.status === "downloaded")
     .map((t) => {
       const m = effectiveMeta(t);
-      return { id: t.id, path: t.filePath!, name: fileStem(t), title: m.title, artists: m.artists, durationMs: t.fileDurationMs ?? t.source.durationMs };
+      return { id: t.id, path: t.filePath!, name: fileStem(t), title: m.title, artists: m.artists, durationMs: t.fileDurationMs ?? t.source.durationMs, video: t.video ? { path: t.video, audio: t.videoAudio ?? null, ms: t.videoMs ?? null, setup: t.videoMs ? videoEditsOf(t)[String(Math.round(t.videoMs / 1000))] ?? null : null } : null };
     });
 }
 
@@ -748,39 +839,47 @@ function songsToReceive(songs: OfferSong[]): OfferSong[] {
   });
 }
 
+/** Offered songs whose music video this device doesn't have. */
+const videosToReceive = (songs: OfferSong[]) => songs.filter((s) => s.video && !localMatch(s)?.video);
+const videoBytes = (s: OfferSong) => (s.video?.size ?? 0) + (s.video?.audio_size ?? 0);
+
 const mb = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
 
 async function onOffer(o: { offer: number; from: string; songs: OfferSong[]; totalBytes: number }) {
   const want = songsToReceive(o.songs);
-  const have = o.songs.length - want.length;
+  const videos = videosToReceive(o.songs);
+  const have = o.songs.filter((s) => !want.includes(s) && !videos.includes(s)).length;
   const musicDir = get().settings.musicDir;
-  if (!want.length) {
-    await invoke("devsync_answer_offer", { offer: o.offer, ids: [], musicDir: musicDir || null }).catch(() => {});
+  if (!want.length && !videos.length) {
+    await invoke("devsync_answer_offer", { offer: o.offer, ids: [], videos: [], musicDir: musicDir || null }).catch(() => {});
     toast(`${o.from} offered ${o.songs.length} songs. You already have all of them.`);
     return;
   }
   if (!musicDir) {
-    await invoke("devsync_answer_offer", { offer: o.offer, ids: null, musicDir: null }).catch(() => {});
+    await invoke("devsync_answer_offer", { offer: o.offer, ids: null, videos: [], musicDir: null }).catch(() => {});
     toast(`${o.from} tried to send songs. Pick a music folder in Settings first.`, "error");
     return;
   }
   // Files this device asked for (updated audio) come in without asking again.
-  if (want.every((s) => requestedHere(localMatch(s)))) {
-    await invoke("devsync_answer_offer", { offer: o.offer, ids: want.map((s) => s.id), musicDir }).catch((e) => toast(String(e), "error"));
+  if (want.length && want.every((s) => requestedHere(localMatch(s)))) {
+    await invoke("devsync_answer_offer", { offer: o.offer, ids: want.map((s) => s.id), videos: videos.filter((s) => want.includes(s)).map((s) => s.id), musicDir }).catch((e) => toast(String(e), "error"));
     return;
   }
-  const bytes = want.reduce((a, s) => a + s.size, 0);
+  const bytes = want.reduce((a, s) => a + s.size, 0) + videos.reduce((a, s) => a + videoBytes(s), 0);
+  const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+  const coming = [want.length ? count(want.length, "song") : "", videos.length ? count(videos.length, "music video") : ""].filter(Boolean).join(" and ");
   const choice = await ask({
-    title: `Receive songs from ${o.from}?`,
-    body: `${want.length} song${want.length === 1 ? "" : "s"} (${mb(bytes)}) will be saved to your music folder.${have ? ` ${have} ${have === 1 ? "is" : "are"} already on this device and will be skipped.` : ""}`,
+    title: `Receive ${want.length ? "songs" : "music videos"} from ${o.from}?`,
+    body: `${coming} (${mb(bytes)}) will be saved to your music folder.${have ? ` ${have} ${have === 1 ? "is" : "are"} already on this device and will be skipped.` : ""}`,
     buttons: [
       { label: "Decline", value: "cancel", variant: "plain" },
-      { label: `Receive ${want.length}`, value: "ok", variant: "primary" },
+      { label: `Receive ${want.length || videos.length}`, value: "ok", variant: "primary" },
     ],
   });
   await invoke("devsync_answer_offer", {
     offer: o.offer,
     ids: choice === "ok" ? want.map((s) => s.id) : null,
+    videos: choice === "ok" ? videos.map((s) => s.id) : [],
     musicDir: choice === "ok" ? musicDir : null,
   }).catch((e) => toast(String(e), "error"));
 }
@@ -826,6 +925,23 @@ function onFileReceived(r: { id: string; path: string; song: OfferSong }) {
     return { ...lib, tracks: { ...lib.tracks, [r.id]: track } };
   });
   import("./analysis").then((a) => a.queueTempo?.([r.id])).catch(() => {});
+}
+
+/** A song's music video came (after the song itself, when that was sent too). */
+async function onVideoReceived(r: { video: string; audio: string | null; song: OfferSong }) {
+  const { api } = await import("./api");
+  const t = localMatch(r.song);
+  if (!t || t.video) {
+    // Deleted, or given another video, while this one was on its way.
+    for (const f of [r.video, r.audio]) if (f) api.deleteTrackFile(f, get().settings.musicDir).catch(() => {});
+    return;
+  }
+  const ms = r.song.video?.ms ?? undefined;
+  const setup = cleanVideoEdit(r.song.video?.setup);
+  const known = ms && setup ? mergeVideoEdits(t, { [String(Math.round(ms / 1000))]: setup }) : t;
+  mutateLibrary((lib) => (lib.tracks[t.id] ? { ...lib, tracks: { ...lib.tracks, [t.id]: { ...lib.tracks[t.id], videoEdits: known.videoEdits, video: r.video, videoAudio: r.audio ?? undefined, videoMs: ms, ...editsFor(known, ms) } } } : lib));
+  const { soundChanged } = await import("./player");
+  void soundChanged(t.id);
 }
 
 // ------------------------------------------------------------------ startup
@@ -888,6 +1004,7 @@ export async function initDevsync() {
   });
   await listen<{ offer: number; from: string; songs: OfferSong[]; totalBytes: number }>("devsync://offer", (e) => onOffer(e.payload));
   await listen<{ id: string; path: string; song: OfferSong }>("devsync://file-received", (e) => onFileReceived(e.payload));
+  await listen<{ video: string; audio: string | null; song: OfferSong }>("devsync://video-received", (e) => void onVideoReceived(e.payload));
   await listen<Transfer>("devsync://transfer", (e) => {
     const t = e.payload;
     set((s) => ({ transfers: { ...s.transfers, [`${t.direction}${t.transfer}`]: t } }));
@@ -913,11 +1030,12 @@ export async function initDevsync() {
   // Library edits go to the other devices (the Rust side only sends what changed).
   useStore.subscribe((s, prev) => {
     if (s.library !== prev.library) scheduleProjection();
+    if (s.profile !== prev.profile) forceProjection();
   });
   if (inGroup) scheduleProjection();
   // Synced pictures nothing uses any more are removed (a few seconds after startup).
   window.setTimeout(() => {
-    const used = get().library.playlists.flatMap((p) => [p.coverUrl, p.banner]).filter((x): x is string => !!x);
+    const used = get().library.playlists.flatMap((p) => [p.coverUrl, p.banner]).concat(profilePictures()).filter((x): x is string => !!x);
     invoke("devsync_prune_pictures", { used }).catch(() => {});
   }, 20_000);
 }

@@ -3,6 +3,8 @@
 // and the pages turn on the beat (every N beats, lined up to 4/4 measures). Drag a photo to
 // tilt it in 3D; it springs back when you let go. Scroll to zoom. The leather takes the photo's
 // main color and the visualizer its second color. Pictures are read straight from the folder.
+// Videos in the folder play (muted) when they're the front photo: either turning on the beat like
+// photos and resuming where they left off, or playing to the end (Settings: photoVideoMode).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, errText } from "../api";
 import { Icon } from "../icons";
@@ -35,15 +37,26 @@ export function PhotoAlbumView() {
   return <Album playlistId={shown} closing={closing} />;
 }
 
+/** The playing song's tempo (120 when it hasn't been measured). */
+function currentBpm(): number {
+  const s = get();
+  const id = s.player.queue[s.player.index];
+  return (id ? s.library.tracks[id]?.bpm : undefined) || 120;
+}
+
 /** The beat the song is on right now (fractional), from the playing song's BPM. */
 function currentBeat(): number {
   const s = get();
   const id = s.player.queue[s.player.index];
   const t = id ? s.library.tracks[id] : undefined;
-  const bpm = t?.bpm || 120;
   const offset = t?.beatOffset ?? 0;
-  return (getAudio().currentTime - offset) / (60 / bpm);
+  return (getAudio().currentTime - offset) / (60 / currentBpm());
 }
+
+const VIDEO = /\.(mp4|webm|mov|m4v)$/i;
+const isVideo = (file: string) => VIDEO.test(file);
+/** Where each video was left ("beat" mode resumes it there next time it comes round). */
+const videoTimes = new Map<string, number>();
 
 /** The first beat of the next measure, then N beats on from there. */
 function nextFlipFrom(beat: number, every: number) {
@@ -62,10 +75,11 @@ export function openPhotoAlbum(playlistId: string) {
 // ------------------------------------------------------------------ photo preparation
 
 export interface PhotoInfo {
-  /** What to show: a screen-sized copy, or the original file (GIFs, or if the copy failed). */
+  /** What to show: a screen-sized copy, or the original file (GIFs, videos, or if the copy failed). */
   src: string;
   ratio: number;
   colors: [string, string] | null;
+  video?: boolean;
 }
 
 let worker: Worker | null = null;
@@ -80,20 +94,64 @@ function displayMax() {
   return Math.min(2400, Math.round(Math.max(window.innerWidth, window.innerHeight) * dpr));
 }
 
+function photoWorker(): Worker {
+  if (!worker) {
+    worker = new Worker(new URL("../photo.worker.ts", import.meta.url), { type: "module" });
+    worker.onmessage = (e) => {
+      jobs.get(e.data.id)?.(e.data);
+      jobs.delete(e.data.id);
+    };
+  }
+  return worker;
+}
+
+/** A video's shape and colors (from a frame a second in). The video itself is shown as is. */
+function videoInfo(file: string): Promise<PhotoInfo> {
+  const src = convertFileSrc(file);
+  return new Promise<PhotoInfo>((resolve) => {
+    const v = document.createElement("video");
+    let done = false;
+    const finish = (ratio: number, colors: [string, string] | null) => {
+      if (done) return;
+      done = true;
+      v.removeAttribute("src");
+      v.load();
+      resolve({ src, ratio, colors, video: true });
+    };
+    const ratioOf = () => (v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 16 / 9);
+    v.muted = true;
+    v.preload = "auto";
+    // Needed to read a frame's colors; Tauri's asset protocol sends CORS headers.
+    v.crossOrigin = "anonymous";
+    v.onerror = () => finish(16 / 9, null);
+    v.onloadedmetadata = () => {
+      v.currentTime = Math.min(1, (v.duration || 0) / 2);
+    };
+    v.onseeked = async () => {
+      try {
+        const frame = await createImageBitmap(v, { resizeWidth: 40, resizeHeight: 40 });
+        const id = ++jobId;
+        jobs.set(id, (r) => finish(ratioOf(), r.colors ?? null));
+        photoWorker().postMessage({ id, frame }, [frame]);
+      } catch {
+        finish(ratioOf(), null);
+      }
+    };
+    window.setTimeout(() => finish(v.readyState ? ratioOf() : 16 / 9, null), 8000);
+    v.src = src;
+  });
+}
+
 /** Gets a photo ready (in a worker): its size, colors and a light copy to show. Cached. */
 function photoInfo(file: string): Promise<PhotoInfo> {
   let p = infos.get(file);
   if (p) return p;
   const original = convertFileSrc(file);
-  p = new Promise<PhotoInfo>((resolve) => {
+  p = isVideo(file)
+    ? videoInfo(file)
+    : new Promise<PhotoInfo>((resolve) => {
     try {
-      if (!worker) {
-        worker = new Worker(new URL("../photo.worker.ts", import.meta.url), { type: "module" });
-        worker.onmessage = (e) => {
-          jobs.get(e.data.id)?.(e.data);
-          jobs.delete(e.data.id);
-        };
-      }
+      const worker = photoWorker();
       const id = ++jobId;
       jobs.set(id, (r) => {
         if (r.error) return resolve({ src: original, ratio: 4 / 3, colors: null });
@@ -150,6 +208,7 @@ function Album({ playlistId, closing }: { playlistId: string; closing: boolean }
   const albumDir = useStore((s) => s.library.playlists.find((p) => p.id === playlistId)?.photoAlbum);
   const shuffle = useStore((s) => s.settings.photoShuffle);
   const every = useStore((s) => s.settings.photoFlipBeats);
+  const videoMode = useStore((s) => s.settings.photoVideoMode) ?? "beat";
   const playing = useStore((s) => s.player.playing);
   const trackId = useStore((s) => s.player.queue[s.player.index]);
   const [files, setFiles] = useState<string[] | null>(null);
@@ -182,6 +241,8 @@ function Album({ playlistId, closing }: { playlistId: string; closing: boolean }
   const nextFlip = useRef<number>(Number.POSITIVE_INFINITY);
   const held = useRef(false);
   const lastBeat = useRef(0);
+  /** The front card's video, if it's a video. */
+  const frontVideo = useRef<HTMLVideoElement | null>(null);
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
 
   const close = () => set({ photoAlbumOpen: null });
@@ -210,6 +271,7 @@ function Album({ playlistId, closing }: { playlistId: string; closing: boolean }
     return a;
   }, [files, shuffle, seed]);
   const n = order.length;
+  const hasVideos = useMemo(() => order.some(isVideo), [order]);
   const at = (k: number) => order[((k % n) + n) % n];
 
   // Photos on screen and the next few get prepared in the worker ahead of time, so turning a
@@ -222,6 +284,7 @@ function Album({ playlistId, closing }: { playlistId: string; closing: boolean }
       if (!f || info[f]) continue;
       photoInfo(f).then((i) => {
         if (!alive) return;
+        if (i.video) return void setInfo((m) => (m[f] ? m : { ...m, [f]: i }));
         // Decode before it's shown, so the swap doesn't stall a frame.
         const img = new Image();
         img.src = i.src;
@@ -263,6 +326,39 @@ function Album({ playlistId, closing }: { playlistId: string; closing: boolean }
     vizTarget.current = [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
   }, [frontColors]);
 
+  // The front video plays (muted); the one leaving is paused, and in "beat" mode its spot is kept
+  // so it picks up there next time it comes round. "full" mode starts videos from the beginning.
+  const frontIsVideo = !!(front && info[front]?.video);
+  useEffect(() => {
+    const v = frontVideo.current;
+    const file = front;
+    if (!v || !file || !frontIsVideo) return;
+    const mode = videoMode;
+    const start = () => {
+      const t = mode === "beat" ? videoTimes.get(file) ?? 0 : 0;
+      try {
+        v.currentTime = Number.isFinite(v.duration) && t < v.duration - 0.2 ? t : 0;
+      } catch {
+        /* not seekable yet */
+      }
+      v.play().catch(() => {});
+    };
+    // Played through but not turned yet (the music is paused): go round again.
+    const onEnded = () => {
+      v.currentTime = 0;
+      v.play().catch(() => {});
+    };
+    v.addEventListener("ended", onEnded);
+    if (v.readyState >= 1) start();
+    else v.addEventListener("loadedmetadata", start, { once: true });
+    return () => {
+      v.removeEventListener("ended", onEnded);
+      v.removeEventListener("loadedmetadata", start);
+      if (mode === "beat") videoTimes.set(file, v.currentTime);
+      v.pause();
+    };
+  }, [pos, front, frontIsVideo, videoMode]);
+
   // Keyboard: arrows turn pages, Esc closes.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -279,31 +375,36 @@ function Album({ playlistId, closing }: { playlistId: string; closing: boolean }
     let raf = 0;
     let bands: Float32Array = new Float32Array(0);
     let heights = new Float32Array(0);
-    let env = 0;
-    let avg = 0;
     const rgb: [number, number, number] = [...vizTarget.current];
     let grad: CanvasGradient | null = null;
     const frame = () => {
       const live = liveActive(get().player.playing);
       // Beat clock.
       const beat = currentBeat();
-      if (beat < lastBeat.current - 0.5 || beat > lastBeat.current + 8) nextFlip.current = nextFlipFrom(beat, get().settings.photoFlipBeats);
+      const prevBeat = lastBeat.current;
+      if (beat < prevBeat - 0.5 || beat > prevBeat + 8) nextFlip.current = nextFlipFrom(beat, get().settings.photoFlipBeats);
       lastBeat.current = beat;
-      if (live && !held.current && beat >= nextFlip.current) {
+      const v = frontVideo.current;
+      if (v && get().settings.photoVideoMode === "full") {
+        // A video playing through: turn on the last beat before it ends (no beat after this one
+        // would come before the end), then carry on with the usual beat count.
+        const beatSec = 60 / currentBpm();
+        const onBeat = Math.floor(beat) > Math.floor(prevBeat) && beat - prevBeat < 1;
+        const left = v.duration - v.currentTime;
+        if (live && !held.current && onBeat && Number.isFinite(left) && left < beatSec) {
+          nextFlip.current = nextFlipFrom(beat, get().settings.photoFlipBeats);
+          setPos((p) => p + 1);
+        }
+      } else if (live && !held.current && beat >= nextFlip.current) {
         nextFlip.current += get().settings.photoFlipBeats;
         setPos((p) => p + 1);
       }
 
-      // Bounce: a kick in the low end pushes the stack up a little and shakes it.
       bands = liveBands(48, bands);
-      const low = live ? (bands[0] + bands[1] + bands[2] + bands[3]) / 4 : 0;
-      avg += (low - avg) * 0.05;
-      const kick = Math.max(0, low - avg * 1.05);
-      env = Math.max(env * 0.86, kick * 2.2);
-      // Plus a little bump on every beat (from the song's BPM).
+      // Bounce: on each new beat (from the song's BPM) the stack bumps up and shakes, then
+      // settles. Only the beat moves it, not the loudness of the audio. No BPM yet: it stays still.
       const frac = beat - Math.floor(beat);
-      const onBeat = live && get().library.tracks[get().player.queue[get().player.index]]?.bpm ? Math.exp(-frac * 7) * 0.55 : 0;
-      const e = Math.min(1, Math.max(env, onBeat));
+      const e = live && get().library.tracks[get().player.queue[get().player.index]]?.bpm ? Math.exp(-frac * 7) : 0;
       // Held: the stack stays still. Moving its parent every frame while the photo is tilted in 3D
       // makes macOS redraw the tilted layer each frame, which showed as ghosting and flicker.
       if (bounce.current && !held.current) {
@@ -454,7 +555,7 @@ function Album({ playlistId, closing }: { playlistId: string; closing: boolean }
         ) : files && !files.length ? (
           <div className="pa-empty">
             <Icon name="image" size={32} />
-            <p>This folder has no pictures yet. Add PNG, JPG, WEBP or GIF files to it.</p>
+            <p>This folder has no pictures yet. Add PNG, JPG, WEBP or GIF files (or MP4, WEBM or MOV videos) to it.</p>
           </div>
         ) : (
           <div className="pa-bounce" ref={bounce}>
@@ -472,7 +573,21 @@ function Album({ playlistId, closing }: { playlistId: string; closing: boolean }
                     onPointerUp={isFront ? onUp : undefined}
                     onPointerCancel={isFront ? onUp : undefined}
                   >
-                    {info[file] ? <img decoding="async" src={info[file].src} alt="" draggable={false} /> : <div className="pa-loading" />}
+                    {!info[file] ? (
+                      <div className="pa-loading" />
+                    ) : info[file].video ? (
+                      <video
+                        ref={isFront ? (el) => void (frontVideo.current = el) : undefined}
+                        src={info[file].src}
+                        muted
+                        playsInline
+                        preload="auto"
+                        loop={videoMode === "beat"}
+                        draggable={false}
+                      />
+                    ) : (
+                      <img decoding="async" src={info[file].src} alt="" draggable={false} />
+                    )}
                     <span className="pa-glare" />
                   </div>
                 </div>
@@ -504,6 +619,20 @@ function Album({ playlistId, closing }: { playlistId: string; closing: boolean }
           ))}
         </div>
         <span className="pa-label">beats</span>
+        {hasVideos && (
+          <>
+            <span className="pa-sep" />
+            <span className="pa-label">Videos</span>
+            <div className="seg pa-seg">
+              <button className={videoMode === "beat" ? "on" : ""} onClick={() => updateSettings({ photoVideoMode: "beat" })} title="Turn on the beat like photos, and pick up where they left off next time">
+                On beat
+              </button>
+              <button className={videoMode === "full" ? "on" : ""} onClick={() => updateSettings({ photoVideoMode: "full" })} title="Play to the end, turning on the last beat before it finishes">
+                Play through
+              </button>
+            </div>
+          </>
+        )}
         {zoom !== 1 && (
           <button className="pa-zoom" onClick={() => setZoom(1)} title="Reset zoom">
             {Math.round(zoom * 100)}%

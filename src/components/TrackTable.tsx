@@ -1,3 +1,10 @@
+import { useFlip } from "../flip";
+import { SongBadge } from "./Pressing";
+import { TRACK_DRAG } from "../dragTrack";
+import { notNowItems } from "../notNow";
+import { isSnoozed, snoozeLeft } from "../snooze";
+import { chooseVideoSound, importVideo, removeVideo, watchVideo } from "../musicVideo";
+import { showsVideo, usesVideoSound } from "../sound";
 import { ArtistLinks, goToArtist } from "./ArtistView";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -8,6 +15,7 @@ const VIRTUALIZE_AFTER = 80;
 import {
   addToPlaylist,
   canRemoveEntry,
+  moveInPlaylist,
   createLocalPlaylist,
   deleteSongsEverywhere,
   downloadMissing,
@@ -24,7 +32,7 @@ import { addToQueue, currentTrackId, playList, toggle } from "../player";
 import { get, navigate, openMenu, set, toast, useStore, type MenuItem } from "../store";
 import { albumKeyOf, libraryAlbums } from "../albums";
 import type { Playlist, PlaylistEntry, Track } from "../types";
-import { Cover, IconButton } from "./common";
+import { Cover, IconButton, moreItems } from "./common";
 import { sendTracksMenuItem } from "./Devices";
 
 export interface Row {
@@ -87,6 +95,8 @@ export function buildMenu(ids: string[], playlist: Playlist | undefined, context
   const { library } = get();
   const single = ids.length === 1 ? library.tracks[ids[0]] : undefined;
   const others = library.playlists.filter((p) => p.id !== playlist?.id);
+  /** Rarely needed: shown under "More". */
+  const more: MenuItem[] = [];
   const items: MenuItem[] = [
     {
       label: "Play",
@@ -125,51 +135,78 @@ export function buildMenu(ids: string[], playlist: Playlist | undefined, context
       items.push({ label: "Go to album", icon: "vinyl", onClick: () => navigate({ kind: "album", key: albumKey }) });
     }
     items.push({ label: "Edit details", icon: "pencil", onClick: () => set({ dialog: { kind: "edit", trackId: single.id } }) });
+    more.push({ label: "Find different lyrics", icon: "mic", onClick: () => set({ dialog: { kind: "lyrics", trackId: single.id } }) });
     if (single.source.origin !== "local") {
-      items.push({ label: "Find a different match", icon: "wand", onClick: () => set({ dialog: { kind: "match", trackId: single.id } }) });
+      more.push({ label: "Find a different match", icon: "wand", onClick: () => set({ dialog: { kind: "match", trackId: single.id } }) });
     }
+  }
+  if (single?.filePath) {
+    const job = get().videoJobs[single.id];
+    items.push({
+      label: "Music video",
+      icon: "video",
+      submenu: job
+        ? [{ label: job === "downloading" ? "Downloading…" : "Converting…", icon: "spinner", disabled: true }]
+        : [
+            { label: single.video ? "Download a different one" : "Download music video", icon: "download", onClick: () => set({ dialog: { kind: "video", trackId: single.id } }) },
+            { label: "Import a video file", icon: "import", onClick: () => importVideo(single) },
+            ...(single.video
+              ? [
+                  ...(showsVideo(single) && single.videoAudio
+                    ? [usesVideoSound(single) ? { label: "Play the song's sound", icon: "note", onClick: () => chooseVideoSound(single, "song") } : { label: "Play the video's sound", icon: "volume", onClick: () => chooseVideoSound(single, "video") }]
+                    : []),
+                  ...(showsVideo(single) ? [{ label: "Choose which parts play", icon: "crop", onClick: () => set({ dialog: { kind: "videoClips" as const, trackId: single.id } }) }] : []),
+                  { label: single.videoOff ? "Watch the video" : "Don't show the video", icon: single.videoOff ? "video" : "videoOff", onClick: () => watchVideo(single, !!single.videoOff) },
+                  { label: "Show in folder", icon: "folder", onClick: () => void revealItemInDir(single.video!).catch((e) => toast(String(e), "error")) },
+                  { label: "Remove music video", icon: "trash", danger: true, onClick: () => void removeVideo(single) },
+                ]
+              : []),
+          ],
+    });
   }
   if (playlist && isSynced(playlist)) {
     const entries = playlist.entries.filter((e) => ids.includes(e.trackId));
     const allIgnored = entries.length > 0 && entries.every((e) => e.ignored);
-    items.push({
+    more.push({
       label: allIgnored ? "Stop ignoring during sync" : "Ignore during sync",
       icon: allIgnored ? "unlock" : "lock",
       onClick: () => entries.filter((e) => e.ignored === allIgnored).forEach((e) => toggleIgnore(playlist.id, e.trackId)),
     });
   }
-  items.push({ separator: true, label: "" });
   const anyLocal = ids.some((id) => library.tracks[id]?.source.origin === "local");
   if (!anyLocal) {
-    items.push({
-      label: single?.status === "downloaded" ? "Re-download" : "Download",
+    // Getting it is worth a place of its own; getting it again isn't.
+    (ids.every((id) => library.tracks[id]?.status === "downloaded") ? more : items).push({
+      label: ids.every((id) => library.tracks[id]?.status === "downloaded") ? "Re-download" : "Download",
       icon: "download",
       onClick: () => redownload(ids),
     });
     if (ids.some((id) => library.tracks[id]?.filePath)) {
-      items.push({ label: "Remove download", icon: "minus", onClick: () => confirmRemoveDownloads(ids) });
+      more.push({ label: "Remove download", icon: "minus", onClick: () => confirmRemoveDownloads(ids) });
     }
   }
   const send = sendTracksMenuItem(ids);
   if (send) items.push(send);
   if (single?.filePath) {
-    items.push({
+    more.push({
       label: "Show in folder",
       icon: "folder",
       onClick: () => revealItemInDir(single.filePath!).catch((e) => toast(String(e), "error")),
     });
   }
+  items.push(...moreItems(more), { separator: true, label: "" });
   if (playlist) {
     const removable = ids.filter((id) => canRemoveEntry(playlist, id));
     items.push({
-      label: "Remove from this playlist",
+      label: "Remove from playlist",
       icon: "minus",
       disabled: removable.length === 0,
       hint: removable.length === 0 ? "Part of a synced playlist. Ignore it first to remove it." : undefined,
       onClick: () => removeFromPlaylist(playlist.id, removable),
     });
   }
-  items.push({ label: "Delete song and file", icon: "trash", danger: true, onClick: () => deleteSongsEverywhere(ids) });
+  items.push({ label: "Not now", icon: "snooze", danger: true, submenu: notNowItems(ids) });
+  items.push({ label: ids.length > 1 ? "Delete songs" : "Delete song", icon: "trash", danger: true, onClick: () => deleteSongsEverywhere(ids) });
   return items;
 }
 
@@ -193,7 +230,8 @@ export function useFocusRow(ready?: unknown) {
   return ref;
 }
 
-export function TrackTable({ rows, playlist, contextId }: { rows: Row[]; playlist?: Playlist; contextId: string }) {
+/** `movable`: songs can be dragged to another place in the playlist (not while the list is filtered). */
+export function TrackTable({ rows, playlist, contextId, movable = false }: { rows: Row[]; playlist?: Playlist; contextId: string; movable?: boolean }) {
   const playingId = useStore((s) => s.player.queue[s.player.index]);
   const likedIds = useStore((s) => s.library.playlists.find((p) => p.id === "liked")?.entries);
   const liked = useMemo(() => new Set((likedIds ?? []).map((e) => e.trackId)), [likedIds]);
@@ -209,6 +247,39 @@ export function TrackTable({ rows, playlist, contextId }: { rows: Row[]; playlis
   const [range, setRange] = useState<[number, number]>([0, Math.min(rows.length, 40)]);
   const [flashId, setFlashId] = useState<string | null>(null);
   const focus = useStore((s) => s.focus);
+
+  // Dragging songs: within the playlist to move them, or onto a playlist in the sidebar to add them.
+  const [dragging, setDragging] = useState<string[] | null>(null);
+  const [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null);
+  const canMove = movable && !!playlist && !synced;
+  useStore((s) => s.settings.snoozed); // redrawn when a song is set aside or brought back
+  useFlip(bodyRef, "data-track-id", virtual ? null : allIds);
+  const onDragOver = (e: React.DragEvent) => {
+    if (!dragging || !canMove) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    const row = (e.target as HTMLElement).closest<HTMLElement>("[data-track-id]");
+    if (row) {
+      const r = row.getBoundingClientRect();
+      const next = { id: row.dataset.trackId!, after: e.clientY > r.top + r.height / 2 };
+      if (drop?.id !== next.id || drop.after !== next.after) setDrop(next);
+    }
+    // Near the top or bottom the list scrolls along.
+    const s = scrollerOf();
+    if (s) {
+      const r = s.getBoundingClientRect();
+      if (e.clientY < r.top + 90) s.scrollTop -= 14;
+      else if (e.clientY > r.bottom - 60) s.scrollTop += 14;
+    }
+  };
+  const onDrop = (e: React.DragEvent) => {
+    if (!dragging || !drop || !canMove) return;
+    e.preventDefault();
+    const i = allIds.indexOf(drop.id) + (drop.after ? 1 : 0);
+    moveInPlaylist(playlist!.id, dragging, allIds[i] ?? null);
+    setDragging(null);
+    setDrop(null);
+  };
 
   const scrollerOf = () => tableRef.current?.closest<HTMLElement>(".main-scroll") ?? null;
   const bodyTopIn = (scroller: HTMLElement) =>
@@ -327,6 +398,9 @@ export function TrackTable({ rows, playlist, contextId }: { rows: Row[]; playlis
       </div>
       <div
         ref={bodyRef}
+        onDragOver={onDragOver}
+        onDrop={onDrop}
+        onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setDrop(null)}
         style={virtual ? { paddingTop: range[0] * ROW_H, paddingBottom: Math.max(0, rows.length - range[1]) * ROW_H } : undefined}
       >
       {(virtual ? rows.slice(range[0], range[1]) : rows).map(({ track: t, entry }, j) => {
@@ -334,11 +408,21 @@ export function TrackTable({ rows, playlist, contextId }: { rows: Row[]; playlis
         const m = effectiveMeta(t);
         const current = playingId === t.id;
         const sel = selected.has(t.id);
+        const resting = isSnoozed(t.id);
         return (
           <div
             key={t.id}
             data-track-id={t.id}
-            className={`track-row ${sel ? "selected" : ""} ${current ? "current" : ""} ${entry?.ignored ? "ignored" : ""} ${t.status !== "downloaded" ? "not-downloaded" : ""} ${flashId === t.id ? "flash" : ""}`}
+            className={`track-row ${sel ? "selected" : ""} ${current ? "current" : ""} ${entry?.ignored ? "ignored" : ""} ${t.status !== "downloaded" ? "not-downloaded" : ""} ${flashId === t.id ? "flash" : ""} ${dragging?.includes(t.id) ? "dragging" : ""} ${drop?.id === t.id ? (drop.after ? "drop-after" : "drop-before") : ""} ${resting ? "resting" : ""}`}
+            draggable
+            onDragStart={(e) => {
+              const ids = selected.has(t.id) ? selectedIds : [t.id];
+              e.dataTransfer.effectAllowed = "copyMove";
+              e.dataTransfer.setData(TRACK_DRAG, ids.join("\n"));
+              e.dataTransfer.setData("text/plain", ids.join("\n"));
+              setDragging(ids);
+            }}
+            onDragEnd={() => (setDragging(null), setDrop(null))}
             onClick={(e) => select(e, i)}
             onDoubleClick={() => play(t.id)}
             onContextMenu={(e) => {
@@ -359,13 +443,21 @@ export function TrackTable({ rows, playlist, contextId }: { rows: Row[]; playlis
               </button>
             </span>
             <span className="col-title">
-              <Cover url={m.coverUrl} seed={t.id} size={40} />
+              <span className="press-wrap">
+                <Cover url={m.coverUrl} seed={t.id} size={40} />
+                <SongBadge id={t.id} size={15} from={4} />
+              </span>
               <span className="title-text">
                 <span className="track-name">
                   {m.title}
                   {Object.keys(t.overrides).length > 0 && (
                     <span className="tag" title="You edited this song's details">
                       edited
+                    </span>
+                  )}
+                  {resting && (
+                    <span className="tag" title={`Skipped for now: ${snoozeLeft(t.id)}`}>
+                      not now
                     </span>
                   )}
                   {synced && entry?.manual && (

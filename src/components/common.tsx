@@ -171,7 +171,8 @@ function MenuList({ items, x, y, onDone }: { items: MenuItem[]; x: number; y: nu
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const r = el.getBoundingClientRect();
+    // Its real size: it opens slightly scaled down.
+    const r = { width: el.offsetWidth, height: el.offsetHeight };
     // Keep the whole menu inside the window.
     setPos({
       x: Math.max(8, Math.min(x, window.innerWidth - r.width - 8)),
@@ -221,7 +222,7 @@ function SubMenu({ items, onDone }: { items: MenuItem[]; onDone: () => void }) {
     const el = ref.current;
     const parent = el?.parentElement;
     if (!el || !parent) return;
-    const r = el.getBoundingClientRect();
+    const r = { width: el.offsetWidth, height: el.offsetHeight };
     const p = parent.getBoundingClientRect();
     // Open to the left when there's no room on the right; shift up when it would run off the bottom.
     const flip = p.right + r.width + 4 > window.innerWidth - 8 && p.left - r.width - 4 > 8;
@@ -255,6 +256,11 @@ function SubMenu({ items, onDone }: { items: MenuItem[]; onDone: () => void }) {
       )}
     </div>
   );
+}
+
+/** Things needed now and then, kept in a submenu so the menu itself stays short. */
+export function moreItems(items: MenuItem[], label = "More"): MenuItem[] {
+  return items.length < 2 ? items : [{ label, icon: "more", submenu: items }];
 }
 
 export function ContextMenu() {
@@ -594,7 +600,7 @@ export function CropEditor({
       <div
         ref={frame}
         className={`crop-frame ${round ? "round" : ""}`}
-        style={{ aspectRatio: String(aspect) }}
+        style={{ aspectRatio: String(aspect), width: `min(${aspect <= 1.05 ? 380 : 560}px, 86vw, ${(60 * aspect).toFixed(2)}vh)` }}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={() => (drag.current = null)}

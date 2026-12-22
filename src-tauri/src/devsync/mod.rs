@@ -133,8 +133,8 @@ pub fn devsync_cancel_transfer(s: State<'_, Sync>, transfer: u64) {
 }
 
 #[tauri::command]
-pub fn devsync_answer_offer(s: State<'_, Sync>, offer: u64, ids: Option<Vec<String>>, music_dir: Option<String>) -> R<()> {
-    files::answer(&s.0, offer, ids, music_dir)
+pub fn devsync_answer_offer(s: State<'_, Sync>, offer: u64, ids: Option<Vec<String>>, videos: Option<Vec<String>>, music_dir: Option<String>) -> R<()> {
+    files::answer(&s.0, offer, ids, videos.unwrap_or_default(), music_dir)
 }
 
 /// Members currently seen on the local network (where songs can be sent).

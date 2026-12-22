@@ -78,19 +78,6 @@ export function fileStem(t: Track): string {
     .slice(0, 160);
 }
 
-export function sourceLabel(p: Playlist): string {
-  switch (p.source.kind) {
-    case "local":
-      return "Your playlist";
-    case "link":
-      return p.source.entity === "album" ? "Album · from link" : "Synced from link";
-    case "api":
-      return "Synced from your Spotify";
-    case "liked":
-      return "Your liked songs";
-  }
-}
-
 export function isSynced(p: Playlist): boolean {
   return p.source.kind === "link" || p.source.kind === "api";
 }

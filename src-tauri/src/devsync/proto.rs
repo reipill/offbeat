@@ -21,8 +21,8 @@ pub const KIND_CHUNK: u8 = 2;
 pub const MAX_MSG_FRAME: usize = 64 * 1024 * 1024;
 /// Largest message after decompressing.
 pub const MAX_MSG_JSON: usize = 256 * 1024 * 1024;
-/// Largest picture (playlist covers and banners are re-encoded to well under this).
-pub const MAX_BLOB: usize = 4 * 1024 * 1024;
+/// Largest picture (covers and banners are re-encoded to well under this; profile GIFs are the big ones).
+pub const MAX_BLOB: usize = 12 * 1024 * 1024;
 /// Audio is sent in pieces of this size.
 pub const CHUNK: usize = 256 * 1024;
 
@@ -51,10 +51,22 @@ pub enum Msg {
     // ------------------------------------------------ sending songs (local network only)
     Offer { songs: Vec<OfferSong>, total_bytes: u64 },
     /// Ids of the songs the receiver wants (it skips ones it already has).
-    Accept { ids: Vec<String> },
+    /// `videos`: songs whose music video it wants too (older versions don't say, and get none).
+    Accept {
+        ids: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        videos: Vec<String>,
+    },
     Decline { reason: String },
     /// One song is about to follow as chunks.
-    FileStart { id: String, name: String, size: u64 },
+    /// `part`: "video" or "sound" for the music video that goes with the song.
+    FileStart {
+        id: String,
+        name: String,
+        size: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<String>,
+    },
     FileEnd { id: String, sha256: String },
     /// Receiver's answer once a file is saved (or not).
     FileSaved { id: String, ok: bool, path: Option<String> },
@@ -69,6 +81,19 @@ pub struct OfferSong {
     pub duration_ms: u64,
     pub size: u64,
     pub ext: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<OfferVideo>,
+}
+
+/// The song's music video (always an mp4) and that video's own sound (an m4a).
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct OfferVideo {
+    pub size: u64,
+    pub audio_size: Option<u64>,
+    pub ms: Option<u64>,
+    /// Which parts play and so on. Only passed along to the app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<serde_json::Value>,
 }
 
 #[derive(Debug)]

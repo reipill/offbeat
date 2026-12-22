@@ -2,6 +2,7 @@
 // Saved to stats.json in the app data folder.
 import { api } from "./api";
 import { effectiveMeta } from "./meta";
+import { keepDust } from "./dust";
 import { get, getTrack, set } from "./store";
 import type { RecentItem, Stats, YearStats } from "./types";
 import { combinedYears, combinedYear, recordPlay } from "./devsync";
@@ -70,6 +71,7 @@ export function flushListen() {
 /** Turns a player context id into a "recently played" item. */
 export function contextToRecent(contextId: string | null, trackId: string): Pick<RecentItem, "kind" | "id"> | null {
   if (!contextId) return null;
+  if (contextId === "mood" || contextId === "profile" || contextId.startsWith("tape:")) return { kind: "track", id: trackId };
   if (contextId === "search" || contextId === "queue" || contextId === "recap" || contextId === "recent" || contextId.startsWith("artist:")) return { kind: "track", id: trackId };
   if (contextId === "all") return { kind: "all", id: "all" };
   if (contextId === "discover") return { kind: "discover", id: "discover" };
@@ -95,6 +97,7 @@ export function recordPlayed(trackId: string) {
 export function recordContext(contextId: string | null, trackId: string) {
   const item = contextToRecent(contextId, trackId);
   if (!item) return;
+  keepDust(contextId);
   const at = new Date().toISOString();
   set((s) => {
     const prev = s.stats.recent.find((r) => r.kind === item.kind && r.id === item.id);
@@ -115,6 +118,8 @@ export function lifetimeTrackMs(): Record<string, number> {
 }
 
 window.addEventListener("beforeunload", () => {
+  // Closed before the history was loaded: saving now would replace it with nothing.
+  if (!get().ready) return;
   flushListen();
   api.saveJson("stats", JSON.stringify(get().stats)).catch(() => {});
 });

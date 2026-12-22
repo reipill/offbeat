@@ -1,10 +1,11 @@
 // First-launch walkthrough: a short intro, then a spotlight that glides between buttons with a
 // note next to each one. Can be replayed from Settings → About.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "../icons";
 import { navigate, set, updateSettings, useStore } from "../store";
 
-interface Step {
+export interface Step {
   /** data-tour value of the element to highlight; none = a card in the middle. */
   target?: string;
   kicker: string;
@@ -134,10 +135,20 @@ function DoneArt() {
 export function Tutorial() {
   const open = useStore((s) => s.tutorialOpen);
   if (!open) return null;
-  return <Tour />;
+  return (
+    <Tour
+      steps={STEPS}
+      onStart={() => navigate({ kind: "home" })}
+      onDone={() => {
+        updateSettings({ tutorialDone: true });
+        set({ tutorialOpen: false });
+      }}
+    />
+  );
 }
 
-function Tour() {
+/** Walks through some steps (also used by the profile page). `onDone` gets false when skipped. */
+export function Tour({ steps: STEPS, onStart, onDone, last = "Let's go" }: { steps: Step[]; onStart?: () => void; onDone: (finished: boolean) => void; last?: string }) {
   const [i, setI] = useState(0);
   const [leaving, setLeaving] = useState(false);
   const step = STEPS[i];
@@ -145,7 +156,7 @@ function Tour() {
   const card = useRef<HTMLDivElement>(null);
   const [cardSize, setCardSize] = useState({ w: 360, h: 220 });
 
-  useEffect(() => navigate({ kind: "home" }), []);
+  useEffect(() => onStart?.(), []);
   // The card keeps its place in the page and glides to each new spot; its size is watched so
   // the position is always worked out from the real size (no jump after the text changes).
   useLayoutEffect(() => {
@@ -158,12 +169,12 @@ function Tour() {
     return () => ro.disconnect();
   }, []);
 
-  const finish = () => {
+  const finish = (all = false) => {
+    if (leaving) return;
     setLeaving(true);
-    updateSettings({ tutorialDone: true });
-    window.setTimeout(() => set({ tutorialOpen: false }), 380);
+    window.setTimeout(() => onDone(all), 380);
   };
-  const nextStep = () => (i < STEPS.length - 1 ? setI(i + 1) : finish());
+  const nextStep = () => (i < STEPS.length - 1 ? setI(i + 1) : finish(true));
   const prevStep = () => setI(Math.max(0, i - 1));
 
   useEffect(() => {
@@ -200,7 +211,8 @@ function Tour() {
   // One dimmer for every step: with no target the hole shrinks to a point in the middle,
   // so moving between steps is one smooth glide instead of two layers swapping.
   const hole = box ?? { x: vw / 2, y: vh / 2, w: 0, h: 0 };
-  return (
+  // At the top of the page: from inside a scrolling panel it would be cut off at the panel's edge.
+  return createPortal(
     <div className={`tour ${leaving ? "leaving" : ""}`}>
       <div className="tour-hole" style={{ left: hole.x, top: hole.y, width: hole.w, height: hole.h }} />
       <div className={`tour-ring ${box ? "on" : ""}`} style={{ left: hole.x, top: hole.y, width: hole.w, height: hole.h }} />
@@ -223,7 +235,7 @@ function Tour() {
           </div>
           <div className="tour-buttons">
             {i === 0 ? (
-              <button className="btn plain small" onClick={finish}>
+              <button className="btn plain small" onClick={() => finish()}>
                 Skip
               </button>
             ) : i < STEPS.length - 1 ? (
@@ -232,11 +244,12 @@ function Tour() {
               </button>
             ) : null}
             <button className="btn primary small" onClick={nextStep}>
-              {i === 0 ? "Show me around" : i === STEPS.length - 1 ? "Let's go" : "Next"}
+              {i === 0 ? "Show me around" : i === STEPS.length - 1 ? last : "Next"}
             </button>
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

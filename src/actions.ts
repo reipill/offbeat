@@ -4,7 +4,7 @@ import { initZoom } from "./zoom";
 import { api, errText } from "./api";
 import { invoke } from "@tauri-apps/api/core";
 import { cancelQueued, dequeue, enqueue, isBusy, pump, wanted, writeTagsFor } from "./downloads";
-import { effectiveMeta, isSynced, uid } from "./meta";
+import { effectiveMeta, isSynced, plural, uid } from "./meta";
 import { initPlayer, releaseTrack } from "./player";
 import {
   fetchFromLink,
@@ -40,6 +40,14 @@ import { devsync, flushProjection, initDevsync, mergeSameSongs } from "./devsync
 import { applyTexture, initCoverTheme } from "./coverTheme";
 
 // ------------------------------------------------------------------ startup
+
+import { initMini } from "./mini";
+import { dropVideo, initMusicVideos } from "./musicVideo";
+import { loadProfile } from "./profile";
+import { pruneWear } from "./wear";
+import { fetchMissingLyrics } from "./lyricsSearch";
+import { undoable } from "./undo";
+import { initPressings } from "./pressing";
 
 let starting: Promise<void> | null = null;
 /** Safe to call more than once (React StrictMode runs effects twice in dev). */
@@ -96,7 +104,7 @@ async function doInit() {
   library.folders ??= [];
   applyTheme(settings.theme);
   applyTexture(settings.leatherTexture);
-  await Promise.all([loadStats(), loadRecaps(), loadGenres(), loadFrozenMixes()]);
+  await Promise.all([loadProfile(), loadStats(), loadRecaps(), loadGenres(), loadFrozenMixes()]);
   // FFmpeg is fetched at launch if it's missing. yt-dlp and Deno (for downloading) are a
   // one-click download in Settings.
   const tools = await api.toolsStatus(settings.ytDlpPath, settings.ffmpegPath).catch(() => null);
@@ -104,9 +112,14 @@ async function doInit() {
   const dlTools = tools ? { ytDlp: !!tools.ytDlp.path, deno: !!tools.deno.path } : null;
   set({ paths, settings, library, auth: { ...auth, displayName: undefined }, ready: true, toolsMissing, dlTools, tutorialOpen: !settings.tutorialDone });
   initDiscord();
+  initPressings();
+  window.setTimeout(() => void fetchMissingLyrics(), 20_000);
   initUpdater();
   initCoverTheme();
   initZoom();
+  initMini().catch((e) => console.warn("Mini player unavailable", e));
+  initMusicVideos().catch(() => {});
+  window.setTimeout(pruneWear, 20_000);
   initDevsync().catch((e) => console.warn("Device sync unavailable", e));
   // Keep the app's own yt-dlp current (checks every few days, quietly).
   window.setTimeout(() => api.autoUpdateYtDlp().catch(() => null), 15_000);
@@ -217,32 +230,6 @@ export async function disconnectSpotify() {
 
 // ------------------------------------------------------------------ playlists
 
-function playlistFromFetched(source: Source, f: FetchedPlaylist): Playlist {
-  return {
-    id: uid(),
-    name: f.name,
-    description: f.description,
-    coverUrl: f.coverUrl,
-    owner: f.owner,
-    source,
-    entries: [],
-    createdAt: new Date().toISOString(),
-  };
-}
-
-async function addSynced(source: Source, fetched: FetchedPlaylist, download: boolean, stay = false) {
-  const pl = { ...playlistFromFetched(source, fetched), download, order: nextOrder(undefined) };
-  mutateLibrary((lib) => {
-    const withPl = { ...lib, playlists: [...lib.playlists, pl] };
-    return applySync(withPl, planSync(pl, fetched, withPl.aliases));
-  });
-  if (stay) toast(`Added "${pl.name}"`);
-  else navigate({ kind: "playlist", id: pl.id });
-  if (fetched.warning) toast(fetched.warning);
-  if (download) enqueue(fetched.tracks.map((t) => t.id));
-  return pl.id;
-}
-
 export function findBySource(source: Source): Playlist | undefined {
   return get().library.playlists.find((p) => {
     const s = p.source;
@@ -251,28 +238,6 @@ export function findBySource(source: Source): Playlist | undefined {
     if (s.kind === "api" && source.kind === "api") return s.playlistId === source.playlistId;
     return false;
   });
-}
-
-export async function addPlaylistFromLink(url: string, download = false, stay = false) {
-  const fetched = await fetchFromLink(url);
-  const source: Source = { kind: "link", url: fetched.canonicalUrl, entity: fetched.kind as "playlist" | "album" };
-  const existing = findBySource(source);
-  if (existing) {
-    if (!stay) navigate({ kind: "playlist", id: existing.id });
-    toast("You already have that playlist. Use Sync to update it.");
-    return;
-  }
-  await addSynced(source, fetched, download, stay);
-}
-
-export async function addPlaylistFromAccount(p: MyPlaylist, download = false, stay = false) {
-  const source: Source = { kind: "api", playlistId: p.id, url: p.url };
-  const existing = findBySource(source);
-  if (existing) {
-    if (!stay) navigate({ kind: "playlist", id: existing.id });
-    return;
-  }
-  await addSynced(source, await fetchSource(source), download, stay);
 }
 
 /** Where a Spotify playlist picked in the Sync dialog comes from. */
@@ -377,10 +342,6 @@ export function toggleSaveAlbum(album: { key: string; name: string; artist: stri
       : [...(lib.savedAlbums ?? []), { key: album.key, name: album.name, artist: album.artist, cover: album.cover, savedAt: new Date().toISOString() }],
   }));
   toast(saved ? "Removed from Your Library" : "Saved to Your Library");
-}
-
-export function renamePlaylist(id: string, name: string, description?: string) {
-  updatePlaylist(id, { name, ...(description !== undefined ? { description } : {}) });
 }
 
 /** Edits from the playlist's edit dialog. On synced playlists, edited fields stop syncing. */
@@ -551,6 +512,7 @@ export function removeTracks(ids: string[], deleteFiles: boolean) {
   for (const id of ids) {
     const t = library.tracks[id];
     releaseTrack(id);
+    if (deleteFiles) dropVideo(t);
     if (deleteFiles && t?.filePath) {
       api.deleteTrackFile(t.filePath, settings.musicDir).catch((e) => toast(`Couldn't delete a file: ${errText(e)}`, "error"));
     }
@@ -631,17 +593,19 @@ export function addToPlaylist(playlistId: string, trackIds: string[], quiet = fa
     if (!quiet) toast(`Already in "${pl.name}"`);
     return;
   }
-  mutateLibrary((lib) => ({
-    ...lib,
-    playlists: lib.playlists.map((p) =>
-      p.id !== playlistId
-        ? p
-        : {
-            ...p,
-            entries: [...p.entries, ...fresh.map((trackId) => ({ trackId, ignored: false, manual: true, addedAt: now }))],
-          },
-    ),
-  }));
+  undoable(playlistId, `adding ${plural(fresh.length, "song")} to ${pl.name}`, () =>
+    mutateLibrary((lib) => ({
+      ...lib,
+      playlists: lib.playlists.map((p) =>
+        p.id !== playlistId
+          ? p
+          : {
+              ...p,
+              entries: [...p.entries, ...fresh.map((trackId) => ({ trackId, ignored: false, manual: true, addedAt: now }))],
+            },
+      ),
+    })),
+  );
   toast(`Added to ${pl.name}`);
   if (pl.download) enqueue(fresh);
 }
@@ -658,14 +622,33 @@ export async function removeFromPlaylist(playlistId: string, trackIds: string[],
   if (!pl) return;
   const drop = new Set(trackIds.filter((id) => canRemoveEntry(pl, id)));
   if (!drop.size) return;
-  mutateLibrary((lib) => ({
-    ...lib,
-    playlists: lib.playlists.map((p) =>
-      p.id !== playlistId ? p : { ...p, entries: p.entries.filter((e) => !drop.has(e.trackId)) },
-    ),
-  }));
+  undoable(playlistId, `removing ${plural(drop.size, "song")} from ${pl.name}`, () =>
+    mutateLibrary((lib) => ({
+      ...lib,
+      playlists: lib.playlists.map((p) =>
+        p.id !== playlistId ? p : { ...p, entries: p.entries.filter((e) => !drop.has(e.trackId)) },
+      ),
+    })),
+  );
   if (quiet && playlistId === LIKED_ID) toast("Removed from Liked Songs");
   await handleOrphans([...drop], `They were removed from "${pl.name}"`);
+}
+
+/** Moves songs to just before another one in the playlist (null: to the end). Synced playlists keep Spotify's order. */
+export function moveInPlaylist(playlistId: string, trackIds: string[], before: string | null) {
+  const pl = get().library.playlists.find((p) => p.id === playlistId);
+  if (!pl || isSynced(pl)) return;
+  const moving = new Set(trackIds);
+  // Dropped on one of the songs being moved: before the next one that stays.
+  let at = before === null ? pl.entries.length : pl.entries.findIndex((e) => e.trackId === before);
+  if (at < 0) return;
+  while (at < pl.entries.length && moving.has(pl.entries[at].trackId)) at++;
+  const stay = (e: { trackId: string }) => !moving.has(e.trackId);
+  const entries = [...pl.entries.slice(0, at).filter(stay), ...pl.entries.filter((e) => moving.has(e.trackId)), ...pl.entries.slice(at).filter(stay)];
+  if (entries.every((e, i) => e === pl.entries[i])) return;
+  undoable(playlistId, `moving ${plural(moving.size, "song")} in ${pl.name}`, () =>
+    mutateLibrary((lib) => ({ ...lib, playlists: lib.playlists.map((p) => (p.id === playlistId ? { ...p, entries } : p)) })),
+  );
 }
 
 // ------------------------------------------------------------------ single songs

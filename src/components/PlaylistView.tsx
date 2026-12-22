@@ -4,7 +4,7 @@ import { downloadMissing, resync, setPlaylistDownload } from "../actions";
 import { Icon } from "../icons";
 import { cleanDescription, effectiveMeta, formatLongDuration, isSynced, plural, sourceUrl, timeAgo, trackDuration } from "../meta";
 import { playList, toggle } from "../player";
-import { openMenu, set, useStore } from "../store";
+import { openMenu, set, usePlayer, useStore } from "../store";
 import type { Playlist } from "../types";
 import { Cover, CroppedImage, IconButton, usePlaylistColor } from "./common";
 import type { Crop } from "../types";
@@ -12,6 +12,11 @@ import { playlistMenuItems } from "./Sidebar";
 import { TrackTable, type Row } from "./TrackTable";
 import { textMatches } from "../fuzzy";
 import { openPhotoAlbum } from "./PhotoAlbum";
+import { RepairButton, WearLayer } from "./Wear";
+import { wearTarget } from "../wear";
+import { playlistDust } from "./Cards";
+import { DustLayer, DustPage } from "./Dust";
+import { ListBadge } from "./Pressing";
 
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 
@@ -33,6 +38,7 @@ export function Header({
   onEdit,
   banner,
   bannerCrop,
+  over,
 }: {
   banner?: string;
   bannerCrop?: Crop;
@@ -44,6 +50,8 @@ export function Header({
   cover: React.ReactNode;
   color: string;
   onEdit?: () => void;
+  /** Something over the whole header (cobwebs). */
+  over?: React.ReactNode;
 }) {
   return (
     <header className={`view-header ${banner ? "has-banner" : ""}`} style={{ ["--header" as any]: color }}>
@@ -52,7 +60,8 @@ export function Header({
           <CroppedImage url={banner} crop={bannerCrop} />
         </div>
       )}
-      <div className={`header-cover-wrap ${onEdit ? "editable" : ""}`} onClick={onEdit} title={onEdit ? "Edit details" : undefined}>
+      {over}
+      <div className={`header-cover-wrap ${onEdit ? "editable" : ""}`} onClick={onEdit}>
         {cover}
         {onEdit && (
           <span className="header-cover-edit">
@@ -77,7 +86,7 @@ export function Header({
 }
 
 export function PlayButton({ contextId, ids, onPlay }: { contextId: string; ids: string[]; onPlay?: () => void }) {
-  const player = useStore((s) => s.player);
+  const player = usePlayer();
   const activeHere = player.contextId === contextId && player.index >= 0;
   return (
     <button
@@ -93,6 +102,7 @@ export function PlayButton({ contextId, ids, onPlay }: { contextId: string; ids:
 
 function ActionBar({ rows, contextId, playlist }: { rows: Row[]; contextId: string; playlist?: Playlist }) {
   const syncing = useStore((s) => (playlist ? s.syncing[playlist.id] : false));
+  useStore((s) => s.devWear);
   const ids = rows.map((r) => r.track.id);
   const missing = rows.filter((r) => ["pending", "error"].includes(r.track.status)).length;
 
@@ -121,6 +131,7 @@ function ActionBar({ rows, contextId, playlist }: { rows: Row[]; contextId: stri
       {playlist?.photoAlbum && (
         <IconButton icon="photos" label="Photo album" size={26} onClick={() => openPhotoAlbum(playlist.id)} />
       )}
+      {playlist && <RepairButton job={{ target: wearTarget(playlist.id), name: playlist.name, cover: playlist.coverUrl, crop: playlist.coverCrop, seed: playlist.id, liked: playlist.source.kind === "liked" }} />}
       <IconButton icon="plus" label="Add a song" size={26} onClick={() => set({ dialog: { kind: "addSong", playlistId: playlist?.id } })} />
       {missing > 0 && (!playlist || playlist.download) && (
         <button className="btn outline" onClick={() => downloadMissing(ids)}>
@@ -186,6 +197,7 @@ export function PlaylistView({ id }: { id: string }) {
         description={cleanDescription(playlist.description)}
         color={color}
         onEdit={edit}
+        over={<DustPage {...playlistDust(playlist)} />}
         banner={playlist.banner}
         bannerCrop={playlist.bannerCrop}
         badge={
@@ -196,13 +208,18 @@ export function PlaylistView({ id }: { id: string }) {
           ) : undefined
         }
         cover={
-          playlist.source.kind === "liked" && !playlist.coverUrl ? (
-            <div className="cover cover-liked header-cover">
-              <Icon name="heart" size={72} />
-            </div>
-          ) : (
-            <Cover url={playlist.coverUrl} seed={playlist.id} size={208} radius={6} className="header-cover" crop={playlist.coverCrop} />
-          )
+          <>
+            {playlist.source.kind === "liked" && !playlist.coverUrl ? (
+              <div className="cover cover-liked header-cover">
+                <Icon name="heart" size={72} />
+              </div>
+            ) : (
+              <Cover url={playlist.coverUrl} seed={playlist.id} size={208} radius={6} className="header-cover" crop={playlist.coverCrop} />
+            )}
+            <WearLayer target={wearTarget(playlist.id)} />
+            <DustLayer {...playlistDust(playlist)} brush />
+            <ListBadge target={wearTarget(playlist.id)} kind="playlist" id={playlist.id} size={34} />
+          </>
         }
         subtitle={
           <>
@@ -225,7 +242,7 @@ export function PlaylistView({ id }: { id: string }) {
           </div>
         )}
         <Filter value={q} onChange={setQ} />
-        <TrackTable rows={shown} playlist={playlist} contextId={playlist.id} />
+        <TrackTable movable={!q} rows={shown} playlist={playlist} contextId={playlist.id} />
       </div>
     </div>
   );

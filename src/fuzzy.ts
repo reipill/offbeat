@@ -16,7 +16,7 @@ export function searchText(s: string): string {
 }
 
 /** Edit distance with swaps counted as one edit, stopping early past `max`. */
-function distance(a: string, b: string, max: number): number {
+export function distance(a: string, b: string, max: number): number {
   if (Math.abs(a.length - b.length) > max) return max + 1;
   const prev2 = new Array(b.length + 1).fill(0);
   let prev = Array.from({ length: b.length + 1 }, (_, j) => j);

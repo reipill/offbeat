@@ -4,11 +4,11 @@
 // While a song is playing, a touched record eases back to normal speed one second after the
 // last touch. While paused, it keeps spinning at whatever speed it was given until play is
 // pressed, a hand rests on it for a second (record view), or another song starts.
-import { getAudio, scrubShown, scrubTo, setToggleHook, whenSeeked } from "./player";
+import { getAudio, pauseForHand, resumeFromHand, scrubShown, scrubTo, setToggleHook, whenSeeked } from "./player";
 import { prepareScratch, releaseScratch, Scratcher } from "./scratch";
 import { get, getTrack, useStore } from "./store";
-import { IS_MAC } from "./audiofile";
-import { applyVolume } from "./audiograph";
+import { IS_LINUX, IS_MAC } from "./audiofile";
+import { applyVolume, graphReady, mixLevel } from "./audiograph";
 
 export const DEG_PER_SEC = 200; // 33 1/3 rpm
 
@@ -26,6 +26,9 @@ interface Manual {
   dragVel: number;
 }
 
+/** How long Linux's player takes to jump and start. */
+const LINUX_LEAD = 0.15;
+
 let manual: Manual | null = null;
 /** Counts hand-offs back to the player, so an old one doesn't touch the volume after a new grab. */
 let handoff = 0;
@@ -40,6 +43,15 @@ export function isManual() {
 /** Where the hand-spun record is in the song (smooth, every frame), or null when not spinning by hand. */
 export function manualTime(): number | null {
   return manual ? manual.target : null;
+}
+
+/** Let go, and the scratch sound is still carrying the song until the player is heard again. */
+let handing: { from: number; at: number; id: number } | null = null;
+
+/** Where the song is while the record, or the scratch sound right after it, is what's heard. Otherwise null. */
+export function handTime(): number | null {
+  if (manual) return manual.target;
+  return handing ? handing.from + (performance.now() - handing.at) / 1000 : null;
 }
 
 export function setRecordViewOpen(open: boolean) {
@@ -111,11 +123,14 @@ function enterManual(): Manual | null {
   if (!t?.filePath) return null;
   const audio = getAudio();
   handoff++;
+  handing = null;
   applyVolume(audio, get().settings.volume);
   const now = performance.now();
-  const m: Manual = { target: audio.currentTime, wasPlaying: !audio.paused, lastInput: now, scratcher: null, dragging: false, lastA: 0, lastT: now, dragVel: spin.omega };
+  const wasPlaying = !audio.paused;
+  // Not a plain pause: on Linux that plays out up to a second of queued sound over the scratching.
+  const at = pauseForHand();
+  const m: Manual = { target: at, wasPlaying, lastInput: now, scratcher: null, dragging: false, lastA: 0, lastT: now, dragVel: spin.omega };
   manual = m;
-  audio.pause();
   // Play/pause while the record is under hand control.
   setToggleHook(() => {
     const cur = manual;
@@ -130,7 +145,7 @@ function enterManual(): Manual | null {
     return true;
   });
   prepareScratch(t).then((b) => {
-    if (b && manual === m) m.scratcher = new Scratcher(b, get().settings.volume);
+    if (b && manual === m) m.scratcher = new Scratcher(b, get().settings.volume * mixLevel(audio, 1));
   });
   ensureLoop();
   return m;
@@ -144,11 +159,30 @@ function exitManual(how: "resume" | "stop" | "abandon") {
   setToggleHook(null);
   const audio = getAudio();
   if (how === "abandon") {
+    handing = null;
     m.scratcher?.stop();
     return;
   }
   const my = ++handoff;
-  if (how === "resume" && m.scratcher) {
+  handing = how === "resume" ? { from: m.target, at: performance.now(), id: my } : null;
+  const handed = () => {
+    if (handing?.id === my) handing = null;
+  };
+  // Whatever happens, the player is back in charge soon.
+  window.setTimeout(handed, 4000);
+  if (how === "resume" && IS_LINUX && graphReady()) {
+    // The scratch sound carries on at normal speed while the player gets going, muted, a little
+    // ahead. Then they cross over.
+    const sc = m.scratcher;
+    const lead = sc ? LINUX_LEAD : 0;
+    sc?.cruise(m.target);
+    let faded = false;
+    const out = (sec: number) => {
+      if (!faded) sc?.fadeOut(sec);
+      faded = true;
+    };
+    void resumeFromHand(m.target + lead, 0.25, () => (out(0.25), handed())).then(() => (out(0.05), handed()));
+  } else if (how === "resume" && m.scratcher) {
     // The scratch sound keeps playing at normal speed while the player gets to the same spot,
     // and the two only cross over once the player is really playing there (no repeated bit).
     const FADE = 450;
@@ -163,6 +197,7 @@ function exitManual(how: "resume" | "stop" | "abandon") {
       started = true;
       audio.removeEventListener("playing", begin);
       sc.fadeOut(FADE / 1000);
+      handed();
       if (my !== handoff) return;
       const start = performance.now();
       const ramp = () => {
@@ -182,6 +217,7 @@ function exitManual(how: "resume" | "stop" | "abandon") {
     scrubTo(m.target);
     applyVolume(audio, get().settings.volume);
     audio.play().catch(() => {});
+    handed();
   } else {
     scrubTo(m.target);
     m.scratcher?.fadeOut(0.12);

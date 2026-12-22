@@ -190,11 +190,27 @@ export function resumeGraph() {
   if (graph && graph.ctx.state !== "running") graph.ctx.resume().catch(() => {});
 }
 
-export function setElementGain(el: HTMLMediaElement, v: number) {
+/** Sets a player's level, now or at a context time `at`. */
+export function setElementGain(el: HTMLMediaElement, v: number, at?: number) {
   const g = graph?.gains.get(el);
   if (!g) return;
-  g.gain.cancelScheduledValues(graph!.ctx.currentTime);
-  g.gain.setValueAtTime(v, graph!.ctx.currentTime);
+  const t = Math.max(graph!.ctx.currentTime, at ?? 0);
+  g.gain.cancelScheduledValues(t);
+  g.gain.setValueAtTime(v, t);
+}
+
+/** For DJ mixes played from a decoded copy: the graph's context and where to plug in (before the EQ). */
+export function mixInput(): { ctx: AudioContext; input: AudioNode } | null {
+  return graph ? { ctx: graph.ctx, input: graph.preamp } : null;
+}
+
+/**
+ * The level a decoded copy of this player's song should play at to sound the same: its Normalize
+ * trim, times the volume (which on Linux the graph applies itself, after this point).
+ */
+export function mixLevel(el: HTMLMediaElement, volume: number): number {
+  const trim = graph?.trims.get(el)?.gain.value ?? 1;
+  return trim * (IS_LINUX ? 1 : volume);
 }
 
 /** Smoothly moves a player's level (equal-power curve, so the crossfade doesn't dip). */

@@ -7,11 +7,15 @@ import { analyze, type Analysis } from "../analysis";
 import { liveLevel } from "../live";
 import { Icon } from "../icons";
 import { effectiveMeta, resolveImage } from "../meta";
-import { getAudio } from "../player";
+import { getAudio, heardNow } from "../player";
 import { prepareScratch } from "../scratch";
-import { drag as spinDrag, grab, isManual, manualTime, nudge, release, setRecordViewOpen, spin } from "../spin";
+import { drag as spinDrag, grab, handTime, isManual, nudge, release, setRecordViewOpen, spin } from "../spin";
 import { set, useCurrentTrack, useStore } from "../store";
 import { useCoverColor } from "./common";
+import { PressedVinyl } from "./Pressing";
+import { StickerLayer, StickerTray } from "./Stickers";
+import { SongVideo } from "./SongVideo";
+import { showsVideo, soundPath } from "../sound";
 import { activeLine, LyricsOffset, useLyrics } from "./LyricsView";
 import type { Track } from "../types";
 
@@ -100,7 +104,9 @@ function Record({ closing }: { closing: boolean }) {
   const discRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 1200, h: 700 });
 
-  const close = () => set({ recordOpen: false });
+  const stickering = useStore((s) => s.stickerMode);
+  const close = () => set({ recordOpen: false, stickerMode: false });
+  useEffect(() => () => set({ stickerMode: false }), []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
@@ -129,7 +135,7 @@ function Record({ closing }: { closing: boolean }) {
       alive = false;
       window.clearTimeout(prep);
     };
-  }, [track?.id, track?.filePath]);
+  }, [track?.id, track && soundPath(track)]);
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -159,12 +165,24 @@ function Record({ closing }: { closing: boolean }) {
     let rad = 0;
     let lastNow = -1;
     let lastId = "";
+    let wasHand = false;
+    /** A smooth song clock: moves every frame, gently following the player's position. */
+    let clock = -1;
+    let lastMs = -1;
     const off = document.createElement("canvas");
     const octx = off.getContext("2d")!;
     let raf = 0;
+    /** Frames since anything last moved, and what was on screen then. */
+    let quiet = 0;
+    let seen: unknown[] = [];
 
     const frame = (nowMs: number) => {
-      void nowMs;
+      // Paused, at rest and already drawn: nothing to do until something changes.
+      const now0 = [getAudio().currentTime, anRef.current, window.devicePixelRatio];
+      const still = getAudio().paused && handTime() == null && Math.abs(spin.omega) < 0.05 && now0.every((v, i) => v === seen[i]);
+      seen = now0;
+      quiet = still ? quiet + 1 : 0;
+      if (quiet > 90) return void (raf = requestAnimationFrame(frame));
       const dpr = window.devicePixelRatio || 1;
       const W = size.w;
       const H = size.h;
@@ -206,7 +224,20 @@ function Record({ closing }: { closing: boolean }) {
       const audio = getAudio();
       // While the record is spun by hand, follow the hand's position every frame (the audio
       // element is only moved now and then, which would make the wave stutter).
-      const now = manualTime() ?? (audio.currentTime || 0);
+      // Otherwise a smooth clock: the player's own position only updates now and then (especially
+      // on macOS and Linux), and following it directly made the wave move in steps.
+      const hand = handTime();
+      // Linux's player runs up to a second ahead of what's heard: this is what's heard.
+      const at = heardNow() || 0;
+      if (hand != null || clock < 0 || audio.paused || lastMs < 0) clock = hand ?? at;
+      else {
+        clock += (Math.min(100, nowMs - lastMs) / 1000) * (audio.playbackRate || 1);
+        const err = at - clock;
+        if (Math.abs(err) > 0.3) clock = at;
+        else clock += err * 0.04;
+      }
+      lastMs = nowMs;
+      const now = clock;
       const a0 = anRef.current;
       const bpm = a0?.bpm ?? 120;
       const period = 60 / bpm;
@@ -217,8 +248,11 @@ function Record({ closing }: { closing: boolean }) {
       speed += (targetSpeed - speed) * 0.04;
       rad += (targetRad - rad) * 0.04;
       const id = trackIdRef.current;
-      const manual = isManual();
+      const manual = hand != null;
       let dt = lastNow < 0 ? 0 : now - lastNow;
+      // Grabbed or let go just now: the two clocks aren't quite the same, which isn't movement.
+      if (manual !== wasHand) dt = 0;
+      wasHand = manual;
       // A seek or skip within the song: the strip simply carries on from where it is.
       if (!manual && (dt < -0.3 || dt > 1.5)) dt = 0;
       if (id !== lastId) {
@@ -294,15 +328,20 @@ function Record({ closing }: { closing: boolean }) {
         fill.addColorStop(1, "rgba(255,255,255,0)");
         octx.fillStyle = fill;
         octx.fill();
-        // The line itself, with a soft glow.
+        // The line itself, with a soft glow (wide faint strokes underneath: a shadow blur here is
+        // costly enough to drop frames).
         trace();
-        octx.lineWidth = 2.6;
         octx.lineJoin = "round";
-        octx.strokeStyle = "#ffffff";
-        octx.shadowColor = "rgba(255,255,255,0.65)";
-        octx.shadowBlur = 10;
+        octx.lineCap = "round";
+        octx.strokeStyle = "rgba(255,255,255,0.1)";
+        octx.lineWidth = 12;
         octx.stroke();
-        octx.shadowBlur = 0;
+        octx.strokeStyle = "rgba(255,255,255,0.22)";
+        octx.lineWidth = 6;
+        octx.stroke();
+        octx.strokeStyle = "#ffffff";
+        octx.lineWidth = 2.6;
+        octx.stroke();
         // Fade in from the clef, brightest where it leaves the record.
         octx.globalCompositeOperation = "destination-in";
         const across = octx.createLinearGradient(x0, 0, x1, 0);
@@ -346,9 +385,11 @@ function Record({ closing }: { closing: boolean }) {
   return (
     <div className={`record-view ${closing ? "closing" : ""}`} style={{ ["--rv" as any]: color }}>
       <div className="rv-bg" style={cover ? { backgroundImage: `url("${cover}")` } : undefined} />
+      {showsVideo(track) && <SongVideo t={track} className="rv-video" height={270} />}
       <div className="rv-shade" />
       <div className="rv-stage" ref={wrapRef}>
         <canvas ref={canvasRef} className="rv-canvas" style={{ width: size.w, height: size.h }} />
+        <StickerLayer surface="page" />
         <div
           className={`rv-record ${local ? "scratchable" : ""} ${playing ? "playing" : ""}`}
           style={{ width: S, height: S, left: recLeft, top: recTop }}
@@ -360,7 +401,9 @@ function Record({ closing }: { closing: boolean }) {
         >
           <div className="rv-disc" ref={discRef}>
             <div className="rv-grooves" />
+            <PressedVinyl id={track?.id} cover={meta?.coverUrl || undefined} size={S} />
             <div className="rv-label">{cover ? <img src={cover} alt="" draggable={false} /> : <Icon name="note" size={48} />}</div>
+            <StickerLayer surface="disc" round />
           </div>
           <div className="rv-sheen" />
           <div className="rv-spindle" />
@@ -375,9 +418,14 @@ function Record({ closing }: { closing: boolean }) {
         })()}
       </div>
       <div className="rv-info">
-        <button className="rv-close" onClick={close} title="Close (Esc)">
-          <Icon name="chevronDown" size={26} />
-        </button>
+        <div className="rv-buttons">
+          <button className="rv-close" onClick={close} title="Close (Esc)">
+            <Icon name="chevronDown" size={26} />
+          </button>
+          <button className={`rv-close ${stickering ? "on" : ""}`} onClick={() => set({ stickerMode: !stickering })} title="Stickers">
+            <Icon name="sticker" size={22} />
+          </button>
+        </div>
         {meta ? (
           <div className="rv-text">
             <div className="rv-title">{meta.title}</div>
@@ -400,6 +448,7 @@ function Record({ closing }: { closing: boolean }) {
           </div>
         )}
       </div>
+      <StickerTray />
     </div>
   );
 }

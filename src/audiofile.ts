@@ -1,15 +1,28 @@
 // Song files for the players. On macOS the webview's audio player streams files from Tauri's asset
 // protocol slowly: every seek is a new request, so skipping around waits and replays a moment of old
-// audio. Linux uses WebKit too and behaves the same. There the current and next songs are read into
-// memory once and played from blob URLs instead, which seek instantly. Windows plays the asset URL
-// directly (it's already instant there).
+// audio. There the current and next songs are read into memory once and played from blob URLs
+// instead, which seek instantly. Windows plays the asset URL directly. Linux plays songs over a
+// local connection (media.rs): from a blob URL its WebKit reads only the first 2 MB or so up front,
+// and could fail to get the rest, so songs broke off about a minute in.
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { api } from "./api";
 
 export const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent);
 export const IS_LINUX = !IS_MAC && /Linux/i.test(navigator.platform || navigator.userAgent);
-/** WebKit (macOS, Linux): play songs from memory rather than streaming the file. */
+/** WebKit (macOS, Linux): wait for a seek to really land before fading the sound back in. */
 export const IS_WEBKIT = IS_MAC || IS_LINUX;
+/** Play songs from memory rather than streaming the file (macOS, see above). */
+let inMemory = IS_MAC;
+/** Linux: the local address songs play from. If that isn't there, they play from memory. */
+let served: Promise<string | null> | null = null;
+function servedBase(): Promise<string | null> {
+  return (served ??= (IS_LINUX ? api.mediaBase() : Promise.resolve(null))
+    .catch(() => null)
+    .then((base) => {
+      if (IS_LINUX && !base) inMemory = true;
+      return base;
+    }));
+}
 
 interface Entry {
   url: string;
@@ -69,7 +82,9 @@ function trim() {
 
 /** What to put in a player's src for this file. */
 export async function fileUrl(path: string): Promise<string> {
-  if (!IS_WEBKIT) return convertFileSrc(path);
+  const base = await servedBase();
+  if (base) return `${base}?p=${encodeURIComponent(path)}`;
+  if (!inMemory) return convertFileSrc(path);
   try {
     return (await load(path)).url;
   } catch {
@@ -77,9 +92,9 @@ export async function fileUrl(path: string): Promise<string> {
   }
 }
 
-/** Starts reading a song into memory ahead of time (macOS, Linux), so it starts without a wait. */
+/** Starts reading a song into memory ahead of time (if they play from memory), so it starts without a wait. */
 export function preloadFile(path: string) {
-  if (IS_WEBKIT) load(path).catch(() => {});
+  if (inMemory) load(path).catch(() => {});
 }
 
 /** The file's bytes (a fresh copy each time, since decoding consumes it). Reuses the in-memory copy if there is one. */

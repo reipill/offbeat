@@ -118,11 +118,21 @@ h1, h2, h3, p { margin: 0; }
 .btn.small { height: 30px; padding: 0 14px; font-size: 13px; }
 .btn.large { height: 48px; padding: 0 32px; font-size: 16px; }
 
-.text-input, select { background: color-mix(in srgb, var(--text) 7%, var(--bg)); border: 1px solid color-mix(in srgb, var(--text) 18%, transparent); color: var(--text); border-radius: 6px; padding: 9px 12px; font: inherit; outline: none; width: 100%; }
-.text-input:focus, select:focus { border-color: color-mix(in srgb, var(--text) 50%, transparent); }
-select option { background: var(--elevated); color: var(--text); }
+.text-input, .select { background: color-mix(in srgb, var(--text) 7%, var(--bg)); border: 1px solid color-mix(in srgb, var(--text) 18%, transparent); color: var(--text); border-radius: 6px; padding: 9px 12px; font: inherit; outline: none; width: 100%; }
+.text-input:focus, .select:focus-visible { border-color: color-mix(in srgb, var(--text) 50%, transparent); }
 .text-input::placeholder { color: var(--dim); }
-select { width: auto; min-width: 140px; cursor: pointer; }
+.select { width: auto; min-width: 140px; cursor: pointer; display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; }
+.select > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.select > svg { flex-shrink: 0; color: var(--muted); transition: transform .15s; }
+.select.open > svg { transform: rotate(180deg); }
+.select:hover { border-color: color-mix(in srgb, var(--text) 34%, transparent); }
+.select-list { position: fixed; z-index: 150; overflow-y: auto; max-width: calc(100vw - 16px); padding: 5px; border-radius: 9px; background: var(--elevated); color: var(--text); box-shadow: 0 16px 40px rgba(0,0,0,0.55), 0 0 0 1px color-mix(in srgb, var(--text) 12%, transparent); font-size: 14px; animation: selectIn .12s ease-out; }
+.select-list > div { display: flex; align-items: center; gap: 8px; padding: 9px 14px 9px 8px; border-radius: 6px; cursor: pointer; }
+.select-list > div > svg { flex-shrink: 0; visibility: hidden; color: var(--accent); }
+.select-list > div[aria-selected="true"] > svg { visibility: visible; }
+.select-list > div.at { background: var(--hover); }
+.select-list span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@keyframes selectIn { from { opacity: 0; transform: translateY(-5px); } }
 
 .toggle { width: 42px; height: 24px; border-radius: 12px; background: color-mix(in srgb, var(--text) 30%, var(--bg)); position: relative; transition: background .15s; }
 .toggle.on { background: var(--accent); }
@@ -334,6 +344,7 @@ code.path { font-family: ui-monospace, Menlo, Consolas, monospace; direction: lt
 .menu-item:hover:not(:disabled) { background: rgba(var(--ink),0.1); }
 .menu-item.danger { color: var(--danger); }
 .menu-item span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }
+.menu-item > svg { flex-shrink: 0; }
 .menu-chevron { color: var(--muted); }
 .menu-sep { height: 1px; background: rgba(var(--ink),0.1); margin: 4px 0; }
 .submenu { position: absolute; left: 100%; top: -4px; max-height: min(360px, calc(100vh - 16px)); overflow-y: auto; }
@@ -393,7 +404,7 @@ code.path { font-family: ui-monospace, Menlo, Consolas, monospace; direction: lt
 .source-text strong { display: flex; gap: 8px; align-items: center; font-weight: 600; }
 .source-text small { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: ui-monospace, Menlo, Consolas, monospace; user-select: text; }
 .source-form { display: flex; flex-direction: column; gap: 12px; padding: 16px; background: var(--panel-2); border-radius: 8px; }
-.source-form select { width: 100%; }
+.source-form .select { width: 100%; }
 
 /* lyrics */
 .lyrics-view { --hue: 200; min-height: 100%; padding: 72px 48px 64px; background: hsl(var(--hue) 45% 30%); color: #fff; }
@@ -840,7 +851,7 @@ kbd { font-family: inherit; font-size: 11px; padding: 1px 6px; border-radius: 4p
 
 /* ---- progress bar visualizer */
 .viz-progress { flex: 1; height: 18px; position: relative; cursor: pointer; touch-action: none; display: flex; align-items: center; }
-.viz-progress canvas { width: 100%; height: 100%; display: block; }
+.viz-progress canvas { width: 100%; height: 100%; display: block; will-change: transform; /* its own layer, or the texture under it is redrawn with every frame */ }
 .viz-progress .slider-thumb { top: 50%; margin-top: -6px; }
 .viz-progress:hover .slider-thumb, .viz-progress.dragging .slider-thumb { display: block; }
 
@@ -1126,7 +1137,7 @@ body.dragging-track .library-item:not(.folder-row) { transition: background .15s
   overflow: visible; will-change: transform; backface-visibility: hidden; -webkit-backface-visibility: hidden; transform: translateZ(0); }
 /* Follows the hand directly: a short transition restarted on every move left ghost frames on macOS. */
 .pa-card-inner.held { cursor: grabbing; transition: none; }
-.pa-card-inner img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 2px; pointer-events: none; background: #1a1a1a; }
+.pa-card-inner img, .pa-card-inner video { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 2px; pointer-events: none; background: #1a1a1a; }
 /* A soft glare that slides across as the photo tilts. */
 .pa-glare { position: absolute; inset: 0; pointer-events: none; border-radius: 4px;
   background: radial-gradient(70% 60% at var(--gx, 50%) var(--gy, 30%), rgba(255,255,255,0.22), rgba(255,255,255,0.04) 45%, transparent 70%),

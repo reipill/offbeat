@@ -1,7 +1,10 @@
+import { useShallow } from "zustand/react/shallow";
 import { create } from "zustand";
 import { api, type AppPaths } from "./api";
-import type { Library, Recap, Settings, Stats, Track, View, YearStats } from "./types";
+import { emptyProfile, type Profile } from "./profileTypes";
+import type { WearPart, Crop, Library, Recap, Settings, Stats, Track, View, YearStats } from "./types";
 import type { SyncStatus, Transfer } from "./devsync";
+import type { MoodMix } from "./mood";
 
 export interface PromptButton {
   label: string;
@@ -36,6 +39,9 @@ export type Dialog =
   | { kind: "addSong"; playlistId?: string }
   | { kind: "edit"; trackId: string }
   | { kind: "match"; trackId: string }
+  | { kind: "lyrics"; trackId: string }
+  | { kind: "video"; trackId: string }
+  | { kind: "videoClips"; trackId: string }
   | { kind: "editPlaylist"; playlistId: string }
   | { kind: "exportPlaylist"; playlistId: string }
   | { kind: "exportAlbum"; albumKey: string }
@@ -51,7 +57,18 @@ export interface PlayerState {
   position: number;
   duration: number;
   shuffle: boolean;
+  /** With shuffle on: smarter shuffle (see smartShuffle.ts). */
+  smart: boolean;
   repeat: "off" | "all" | "one";
+}
+
+export interface RepairJob {
+  target: string;
+  name: string;
+  cover?: string;
+  crop?: Crop;
+  seed: string;
+  liked?: boolean;
 }
 
 export interface AppState {
@@ -72,6 +89,28 @@ export interface AppState {
   streams: Record<string, Track>;
   /** The record player page (full-window). */
   recordOpen: boolean;
+  /** Stickers are being placed on the player. */
+  stickerMode: boolean;
+  /** The sleep timer: stop at this time, or when the song ends. */
+  sleep: { at: number | null; endOfTrack: boolean } | null;
+  /** The music video fills the screen. */
+  videoOpen: boolean;
+  /** Music videos being downloaded or converted, by song. */
+  videoJobs: Record<string, "downloading" | "converting">;
+  /** The mini player window is open. */
+  miniOpen: boolean;
+  /** The cover being repaired. */
+  repair: RepairJob | null;
+  /** Wear set by hand while testing (dev builds). Not saved. */
+  devWear: Record<string, Partial<Record<WearPart, number>>>;
+  /** Cobwebs set by hand while testing (dev builds). Not saved. */
+  devDust: Record<string, number>;
+  /** Plays set by hand while testing (dev builds): "s|<song>", a wear target, or "s|*" and "l|*" for all. Not saved. */
+  devPress: Record<string, number>;
+  /** The user's profile page. */
+  profile: Profile;
+  /** The mix made from "How are you feeling?". Not saved. */
+  mood: MoodMix | null;
   stats: Stats;
   recaps: Recap[];
   /** Recap being shown as stories. */
@@ -166,9 +205,17 @@ export const defaultSettings: Settings = {
   autoUpdate: true,
   photoShuffle: false,
   photoFlipBeats: 8,
+  photoVideoMode: "beat",
   tutorialDone: false,
+  profileTourDone: false,
   coverTheme: false,
   leatherTexture: true,
+  wear: true,
+  dust: true,
+  lyricsSearch: true,
+  snoozed: {},
+  stickers: [],
+  stickerImports: [],
   flattenFolders: false,
   uiScale: 1,
 };
@@ -186,9 +233,20 @@ export const useStore = create<AppState>(() => ({
   prompt: null,
   menu: null,
   toasts: [],
-  player: { queue: [], index: -1, contextId: null, playing: false, position: 0, duration: 0, shuffle: false, repeat: "off" },
+  player: { queue: [], index: -1, contextId: null, playing: false, position: 0, duration: 0, shuffle: false, smart: false, repeat: "off" },
   streams: {},
   recordOpen: false,
+  stickerMode: false,
+  sleep: null,
+  videoOpen: false,
+  videoJobs: {},
+  miniOpen: false,
+  repair: null,
+  devWear: {},
+  devDust: {},
+  devPress: {},
+  profile: emptyProfile(),
+  mood: null,
   stats: { version: 1, years: {}, recent: [] },
   recaps: [],
   recapOpen: null,
@@ -232,9 +290,14 @@ export function useCurrentTrack(): Track | undefined {
   });
 }
 
-/** Streamed (not downloaded) songs can't be scratched or analysed. */
-export function isStreamOnly(t: Track | undefined): boolean {
-  return !!t && !t.filePath;
+/** The player without its position, which changes several times a second and would redraw everything that reads it. */
+export function usePlayer(): Omit<PlayerState, "position"> {
+  return useStore(
+    useShallow((s) => {
+      const { position: _, ...rest } = s.player;
+      return rest;
+    }),
+  );
 }
 
 export const get = useStore.getState;
@@ -263,6 +326,14 @@ export function patchTrack(id: string, patch: Partial<Track>) {
 export function updateSettings(patch: Partial<Settings>) {
   set((s) => ({ settings: { ...s.settings, ...patch } }));
   api.saveJson("settings", JSON.stringify(get().settings)).catch((e) => toast(`Couldn't save settings: ${e}`, "error"));
+}
+
+/** For things that change many times a second (sliders, the wheel): shown at once, saved when it settles. */
+let settingsTimer: number | undefined;
+export function updateSettingsSoon(patch: Partial<Settings>) {
+  set((s) => ({ settings: { ...s.settings, ...patch } }));
+  window.clearTimeout(settingsTimer);
+  settingsTimer = window.setTimeout(() => updateSettings({}), 350);
 }
 
 // ------------------------------------------------------------------ UI helpers

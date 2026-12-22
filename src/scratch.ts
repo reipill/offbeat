@@ -1,6 +1,7 @@
 // Scratch sound for the record player. The HTML audio player can't play backwards, so while the
 // record is being dragged the sound comes from a decoded copy of the song (and a reversed copy),
 // played through Web Audio at the speed and direction of the hand.
+import { soundPath } from "./sound";
 import { fileBytes } from "./audiofile";
 import type { Track } from "./types";
 
@@ -40,12 +41,12 @@ export function getScratchAnalyser(): AnalyserNode | null {
 /** Decodes the song for scratching (mono, 44.1 kHz, forward and reversed). Kept for one song at a time. */
 export function prepareScratch(t: Track): Promise<Buffers | null> {
   if (!t.filePath) return Promise.resolve(null);
-  const key = `${t.id}|${t.filePath}`;
+  const key = `${t.id}|${soundPath(t)}`;
   if (buffers?.key === key) return Promise.resolve(buffers);
   if (loading?.key === key) return loading.p;
   const p = (async () => {
     // Reuses the copy the player already has in memory (macOS) instead of reading the file again.
-    const bytes = await fileBytes(t.filePath!);
+    const bytes = await fileBytes(soundPath(t)!);
     const off = new OfflineAudioContext(1, SR, SR);
     const dec = await off.decodeAudioData(bytes);
     const n = dec.length;

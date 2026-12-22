@@ -16,7 +16,7 @@ const JPEG_QUALITY: u8 = 82;
 pub struct Blobs {
     dir: PathBuf,
     /// Original picture path (plus its modified time) -> hash, so it's processed once.
-    known: Mutex<HashMap<(PathBuf, u128), String>>,
+    known: Mutex<HashMap<(PathBuf, u128, bool), String>>,
 }
 
 pub fn is_hash(s: &str) -> bool {
@@ -47,6 +47,16 @@ impl Blobs {
     /// The hash for a picture file on this device: pictures already in the store are named
     /// by their hash; others (a cover the user just picked) are shrunk and added.
     pub fn hash_of_file(&self, path: &Path) -> Result<String, String> {
+        self.hash_with(path, false)
+    }
+
+    /// Like `hash_of_file`, for profile pictures: GIFs stay animated and see-through pictures
+    /// stay see-through.
+    pub fn hash_of_pic(&self, path: &Path) -> Result<String, String> {
+        self.hash_with(path, true)
+    }
+
+    fn hash_with(&self, path: &Path, keep: bool) -> Result<String, String> {
         if path.parent() == Some(self.dir.as_path()) {
             if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
                 if is_hash(stem) && path.is_file() {
@@ -60,14 +70,14 @@ impl Blobs {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis())
             .unwrap_or(0);
-        let key = (path.to_path_buf(), mtime);
+        let key = (path.to_path_buf(), mtime, keep);
         if let Some(h) = self.known.lock().unwrap().get(&key) {
             if self.has(h) {
                 return Ok(h.clone());
             }
         }
         let bytes = std::fs::read(path).map_err(|e| format!("Couldn't read picture: {e}"))?;
-        let jpeg = shrink(&bytes)?;
+        let jpeg = if keep { shrink_pic(bytes)? } else { shrink(&bytes)? };
         let hash = hex::encode(Sha256::digest(&jpeg));
         self.write(&hash, &jpeg)?;
         self.known.lock().unwrap().insert(key, hash.clone());
@@ -82,8 +92,9 @@ impl Blobs {
         if hex::encode(Sha256::digest(data)) != hash {
             return Err("picture doesn't match its hash".into());
         }
-        // Only real JPEGs we can decode are kept.
-        if image::guess_format(data).ok() != Some(image::ImageFormat::Jpeg) || image::load_from_memory(data).is_err() {
+        // Only real pictures we can decode are kept.
+        use image::ImageFormat::{Gif, Jpeg, Png, WebP};
+        if !matches!(image::guess_format(data), Ok(Jpeg | Gif | Png | WebP)) || image::load_from_memory(data).is_err() {
             return Err("not a picture".into());
         }
         self.write(hash, data)
@@ -113,6 +124,33 @@ impl Blobs {
         }
         n
     }
+}
+
+/// Animated pictures up to this size are sent as they are; bigger ones become a still.
+const MAX_ANIMATED: usize = 10 * 1024 * 1024;
+/// See-through pictures are PNGs, which are bigger, so they're made a bit smaller.
+const MAX_SIDE_PNG: u32 = 900;
+
+fn shrink_pic(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    let format = image::guess_format(&bytes).ok();
+    let animated = format == Some(image::ImageFormat::Gif) || (format == Some(image::ImageFormat::WebP) && bytes.windows(4).take(4096).any(|w| w == b"ANIM"));
+    if animated && bytes.len() <= MAX_ANIMATED {
+        image::load_from_memory(&bytes).map_err(|e| format!("Couldn't open picture: {e}"))?;
+        return Ok(bytes);
+    }
+    let img = image::load_from_memory(&bytes).map_err(|e| format!("Couldn't open picture: {e}"))?;
+    let see_through = img.color().has_alpha() && img.to_rgba8().pixels().any(|p| p[3] < 250);
+    if !see_through {
+        return shrink(&bytes);
+    }
+    let img = if img.width() > MAX_SIDE_PNG || img.height() > MAX_SIDE_PNG {
+        img.resize(MAX_SIDE_PNG, MAX_SIDE_PNG, image::imageops::FilterType::Lanczos3)
+    } else {
+        img
+    };
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).map_err(|e| format!("Couldn't encode picture: {e}"))?;
+    Ok(out.into_inner())
 }
 
 /// Decodes any supported picture, fits it in MAX_SIDE, and encodes a JPEG.
@@ -156,7 +194,21 @@ mod tests {
         // The stored copy maps to itself.
         assert_eq!(b.hash_of_file(&b.path(&h).unwrap()).unwrap(), h);
 
+        // Profile pictures: a GIF goes as it is, a see-through PNG stays see-through.
+        let gif = dir.join("a.gif");
+        image::RgbImage::from_pixel(20, 20, image::Rgb([200, 10, 10])).save(&gif).unwrap();
+        let g = b.hash_of_pic(&gif).unwrap();
+        assert_eq!(b.read(&g).unwrap(), std::fs::read(&gif).unwrap());
+        assert_ne!(b.hash_of_file(&gif).unwrap(), g);
+        let png = dir.join("a.png");
+        image::RgbaImage::from_pixel(1200, 600, image::Rgba([1, 2, 3, 0])).save(&png).unwrap();
+        let p = b.read(&b.hash_of_pic(&png).unwrap()).unwrap();
+        let back = image::load_from_memory(&p).unwrap();
+        assert_eq!(back.width(), 900);
+        assert_eq!(back.to_rgba8().get_pixel(5, 5)[3], 0);
+
         let other = Blobs::new(dir.join("other"));
+        assert!(other.store_received(&g, &b.read(&g).unwrap()).is_ok());
         assert!(other.store_received(&h, &data).is_ok());
         assert!(other.store_received(&h, b"not it").is_err());
         let fake = hex::encode(Sha256::digest(b"<script>"));

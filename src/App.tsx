@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { init } from "./actions";
 import { errText } from "./api";
 import { ContextMenu, PromptDialog, Toasts, Tooltips } from "./components/common";
@@ -23,10 +23,26 @@ import { LyricsView } from "./components/LyricsView";
 import { RightPanel } from "./components/RightPanel";
 import { Icon } from "./icons";
 import { toggle } from "./player";
+import { redo, undo } from "./undo";
 import { goBack, useStore } from "./store";
+import type { View } from "./types";
+import { AvatarButton } from "./components/Avatar";
+import { VideoView } from "./components/SongVideo";
+import { RepairView } from "./components/Wear";
 
-function MainView() {
-  const view = useStore((s) => s.view);
+// Pages with a lot of their own code (drawing, video, pictures) are loaded when they're first
+// opened, or while the app is idle a little after it starts, so starting up doesn't wait for them.
+const pages = {
+  mood: () => import("./components/MoodView"),
+  tapes: () => import("./components/Mixtapes"),
+  profile: () => import("./components/ProfileView"),
+};
+const MoodView = lazy(() => pages.mood().then((m) => ({ default: m.MoodView })));
+const MixtapesView = lazy(() => pages.tapes().then((m) => ({ default: m.MixtapesView })));
+const MixtapeView = lazy(() => pages.tapes().then((m) => ({ default: m.MixtapeView })));
+const ProfileView = lazy(() => pages.profile().then((m) => ({ default: m.ProfileView })));
+
+function MainView({ view }: { view: View }) {
   switch (view.kind) {
     case "home":
       return <HomeView />;
@@ -49,10 +65,34 @@ function MainView() {
     case "mix":
       return <MixView key={view.index} index={view.index} />;
     case "lyrics":
-      return <LyricsView />;
+      return null; // shown as a sheet over the page (LyricsSheet)
+    case "mood":
+      return <MoodView key={view.ask ? "ask" : "mix"} ask={view.ask} />;
+    case "mixtapes":
+      return <MixtapesView />;
+    case "mixtape":
+      return <MixtapeView key={view.id} id={view.id} />;
+    case "profile":
+      return <ProfileView />;
     case "settings":
       return <SettingsView />;
   }
+}
+
+/** Lyrics slide up over the page and back down again; the page underneath stays as it was. */
+function LyricsSheet({ open, onScroll }: { open: boolean; onScroll: (scrolled: boolean) => void }) {
+  const [shown, setShown] = useState(open);
+  useEffect(() => {
+    if (open) return setShown(true);
+    const id = window.setTimeout(() => setShown(false), 420);
+    return () => window.clearTimeout(id);
+  }, [open]);
+  if (!open && !shown) return null;
+  return (
+    <div className={`lyrics-sheet ${open ? "" : "closing"}`} onScroll={(e) => onScroll(e.currentTarget.scrollTop > 40)}>
+      <LyricsView />
+    </div>
+  );
 }
 
 function Onboarding() {
@@ -75,12 +115,20 @@ function Onboarding() {
 }
 
 export default function App() {
+  useEffect(() => {
+    const id = window.setTimeout(() => Object.values(pages).forEach((load) => void load().catch(() => {})), 4000);
+    return () => window.clearTimeout(id);
+  }, []);
   const ready = useStore((s) => s.ready);
   const musicDir = useStore((s) => s.settings.musicDir);
   const toolsMissing = useStore((s) => s.toolsMissing);
   const history = useStore((s) => s.history);
   const view = useStore((s) => s.view);
   const panel = useStore((s) => s.settings.rightPanel);
+  // The page under the lyrics: the last one that wasn't lyrics.
+  const last = useRef<View>({ kind: "home" });
+  if (view.kind !== "lyrics") last.current = view;
+  const under = last.current;
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => setScrolled(false), [view]);
   const [fatal, setFatal] = useState<string | null>(null);
@@ -97,6 +145,14 @@ export default function App() {
       if (e.code === "Space") {
         e.preventDefault();
         toggle();
+      }
+      const key = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (key === "z" || key === "y")) {
+        const s = useStore.getState();
+        if (s.dialog || s.prompt || s.repair) return;
+        e.preventDefault();
+        if (key === "y" || e.shiftKey) redo();
+        else undo();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -124,14 +180,18 @@ export default function App() {
             <Icon name="chevronLeft" size={20} />
           </button>
           <TopSearch />
+          <AvatarButton />
         </div>
         <div
           className="main-scroll"
-          key={JSON.stringify(view)}
+          key={JSON.stringify(under)}
           onScroll={(e) => setScrolled((e.target as HTMLElement).scrollTop > 40)}
         >
-          <MainView />
+          <Suspense fallback={null}>
+            <MainView view={under} />
+          </Suspense>
         </div>
+        <LyricsSheet open={view.kind === "lyrics"} onScroll={setScrolled} />
       </main>
       <RightPanel />
       <PlayerBar />
@@ -141,6 +201,8 @@ export default function App() {
       <TransferPanel />
       <RecordView />
       <PhotoAlbumView />
+      <VideoView />
+      <RepairView />
       <RecapStories />
       <ContextMenu />
       <UpdateBanner />

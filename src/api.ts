@@ -111,6 +111,7 @@ export const api = {
     invoke<{ tracks: ImportedTrack[]; failed: string[] }>("import_audio", { paths, musicDir }),
   httpGet: (url: string) => invoke<{ status: number; body: string }>("http_get", { url }),
   cacheRead: (kind: string, key: string) => invoke<string | null>("cache_read", { kind, key }),
+  cacheReadAll: (kind: string) => invoke<[string, string][]>("cache_read_all", { kind }),
   cacheWrite: (kind: string, key: string, content: string) => invoke<void>("cache_write", { kind, key, content }),
   cacheClear: (kind: string) => invoke<void>("cache_clear", { kind }),
   writeSidecar: (audioPath: string, extension: string, content: string, musicDir: string) =>
@@ -153,7 +154,10 @@ export const api = {
   }) => invoke<string>("export_playlist_zip", { req }),
   importPlaylistZip: (zipPath: string, musicDir: string) =>
     invoke<{ name: string; description: string; coverPath: string | null; songs: (ZipSongMeta & { path: string })[] }>("import_playlist_zip", { zipPath, musicDir }),
+  imagePalette: (src: string) => invoke<string[]>("image_palette", { src }),
   imageColor: (src: string) => invoke<string>("image_color", { src }),
+  /** Where songs are served for the player (Linux only, null elsewhere). */
+  mediaBase: () => invoke<string | null>("media_base"),
   readAudioBytes: (path: string) => invoke<ArrayBuffer>("read_audio_bytes", { path }),
   /** Tempo, first beat, loudness and length, measured natively (fails for Opus). */
   analyzeAudio: (path: string) =>

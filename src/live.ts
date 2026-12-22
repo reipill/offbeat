@@ -2,32 +2,44 @@
 // so the visuals look the same at any volume.
 import { getAnalyser as mainAnalyser } from "./audiograph";
 import { getScratchAnalyser } from "./scratch";
-import { isManual } from "./spin";
+import { handTime } from "./spin";
 
-/** While the record is being spun by hand, the sound (and so the visuals) comes from the scratch player. */
-function getAnalyser(): AnalyserNode | null {
-  return (isManual() && getScratchAnalyser()) || mainAnalyser();
+/**
+ * What can be heard: the player, plus the scratch sound while the record is in someone's hand and
+ * while one fades into the other after it's let go.
+ */
+function heard(): AnalyserNode[] {
+  const out: AnalyserNode[] = [];
+  const main = mainAnalyser();
+  const scratch = handTime() != null ? getScratchAnalyser() : null;
+  if (main) out.push(main);
+  if (scratch) out.push(scratch);
+  return out;
 }
 
 /** Something is making sound: normal playback or a hand-spun record. */
 export function liveActive(playing: boolean): boolean {
-  return playing || isManual();
+  return playing || handTime() != null;
 }
 
 let freq: Uint8Array<ArrayBuffer> | null = null;
+let freq2: Uint8Array<ArrayBuffer> | null = null;
 let wave: Float32Array<ArrayBuffer> | null = null;
 let levelPeak = 0.05;
 let bandPeak = 60;
 
 /** Loudness right now, 0..1. */
 export function liveLevel(): number {
-  const an = getAnalyser();
-  if (!an) return 0;
-  if (!wave || wave.length !== an.fftSize) wave = new Float32Array(an.fftSize);
-  an.getFloatTimeDomainData(wave);
-  let sum = 0;
-  for (let i = 0; i < wave.length; i++) sum += wave[i] * wave[i];
-  const rms = Math.sqrt(sum / wave.length);
+  const ans = heard();
+  if (!ans.length) return 0;
+  let rms = 0;
+  for (const an of ans) {
+    if (!wave || wave.length !== an.fftSize) wave = new Float32Array(an.fftSize);
+    an.getFloatTimeDomainData(wave);
+    let sum = 0;
+    for (let i = 0; i < wave.length; i++) sum += wave[i] * wave[i];
+    rms = Math.max(rms, Math.sqrt(sum / wave.length));
+  }
   levelPeak = Math.max(rms, levelPeak * 0.9995, 0.02);
   return Math.min(1, rms / levelPeak);
 }
@@ -38,13 +50,18 @@ export function liveLevel(): number {
  */
 export function liveBands(n: number, out?: Float32Array): Float32Array {
   const res = out && out.length === n ? out : new Float32Array(n);
-  const an = getAnalyser();
+  const [an, second] = heard();
   if (!an) {
     res.fill(0);
     return res;
   }
   if (!freq || freq.length !== an.frequencyBinCount) freq = new Uint8Array(an.frequencyBinCount);
   an.getByteFrequencyData(freq);
+  if (second) {
+    if (!freq2 || freq2.length !== freq.length) freq2 = new Uint8Array(freq.length);
+    second.getByteFrequencyData(freq2);
+    for (let i = 0; i < freq.length; i++) if (freq2[i] > freq[i]) freq[i] = freq2[i];
+  }
   const bins = freq.length;
   const lo = 2;
   const hi = Math.floor(bins * 0.72);

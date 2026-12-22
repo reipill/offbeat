@@ -5,14 +5,17 @@ import { Icon } from "../icons";
 import { effectiveMeta, formatDuration, trackDuration } from "../meta";
 import { playSingle } from "../player";
 import { navigate, useStore } from "../store";
+import type { Track } from "../types";
 import { Cover } from "./common";
 import { matcher } from "../fuzzy";
+import { loadLyricsIndex, lyricLine, searchLyrics } from "../lyricsSearch";
 
 export function TopSearch() {
   const library = useStore((s) => s.library);
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const [sel, setSel] = useState(0);
+  const [indexed, setIndexed] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDivElement>(null);
 
@@ -34,7 +37,7 @@ export function TopSearch() {
   }, []);
 
   // Forgiving matching: typos, missing apostrophes and accents are fine.
-  const songs = useMemo(() => {
+  const found = useMemo(() => {
     const m = matcher(q);
     if (!m) return [];
     return Object.values(library.tracks)
@@ -50,6 +53,12 @@ export function TopSearch() {
       .sort((a, b) => b!.score - a!.score || a!.m.title.localeCompare(b!.m.title))
       .slice(0, 8) as { t: (typeof library.tracks)[string]; m: ReturnType<typeof effectiveMeta> }[];
   }, [q, library.tracks]);
+  // Then songs with those words in their lyrics. Each shows the line.
+  const songs = useMemo(() => {
+    const byName: { t: Track; m: ReturnType<typeof effectiveMeta>; line: string | null }[] = found.map((x) => ({ ...x, line: lyricLine(x.t.id, q) }));
+    const byLine = searchLyrics(q, new Set(found.map((x) => x.t.id)), 6).map(({ id, line }) => ({ t: library.tracks[id], m: effectiveMeta(library.tracks[id]), line }));
+    return [...byName, ...byLine];
+  }, [found, q, indexed]);
   const albums = useMemo(() => {
     const m = matcher(q);
     if (!m) return [];
@@ -77,9 +86,12 @@ export function TopSearch() {
       <input
         ref={input}
         value={q}
-        placeholder="What do you want to play?"
+        placeholder="Search songs, albums or lyrics"
         spellCheck={false}
-        onFocus={() => setOpen(true)}
+        onFocus={() => {
+          setOpen(true);
+          if (!indexed) void loadLyricsIndex().then(() => setIndexed(true));
+        }}
         onChange={(e) => (setQ(e.target.value), setOpen(true))}
         onKeyDown={(e) => {
           if (e.key === "Escape") (setOpen(false), input.current?.blur());
@@ -98,12 +110,13 @@ export function TopSearch() {
         <div className="top-search-results">
           {total === 0 && <div className="spot-empty">No downloaded songs match.</div>}
           {songs.length > 0 && <div className="spot-section">Songs</div>}
-          {songs.map(({ t, m }, i) => (
+          {songs.map(({ t, m, line }, i) => (
             <button key={t.id} className={`spot-item ${sel === i ? "sel" : ""}`} onMouseMove={() => setSel(i)} onClick={() => pick(i)}>
               <Cover url={m.coverUrl} seed={t.id} size={40} />
               <div className="spot-text">
                 <strong>{m.title}</strong>
                 <small>{m.artists.join(", ")}</small>
+                {line && <small className="spot-line">“{line}”</small>}
               </div>
               <span className="spot-dur">{formatDuration(trackDuration(t))}</span>
               <span className="spot-add">

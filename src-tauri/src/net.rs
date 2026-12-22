@@ -55,6 +55,23 @@ pub fn cache_read(app: AppHandle, kind: String, key: String) -> Result<Option<St
     Ok(Some(text))
 }
 
+/// Every entry of one cache folder as (key, content), for searching through lyrics. Doesn't count as
+/// using them.
+#[tauri::command(async)]
+pub fn cache_read_all(app: AppHandle, kind: String) -> Result<Vec<(String, String)>, String> {
+    if kind.is_empty() || !kind.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("Invalid cache kind".into());
+    }
+    let dir = crate::storage::data_dir(&app)?.join("cache").join(&kind);
+    let Ok(entries) = std::fs::read_dir(&dir) else { return Ok(Vec::new()) };
+    Ok(entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .filter_map(|p| Some((p.file_stem()?.to_str()?.to_string(), std::fs::read_to_string(&p).ok()?)))
+        .collect())
+}
+
 #[derive(Serialize)]
 pub struct CacheInfo {
     kind: String,

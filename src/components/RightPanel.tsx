@@ -1,3 +1,6 @@
+import { SongBadge } from "./Pressing";
+import { watchVideo } from "../musicVideo";
+import { showsVideo } from "../sound";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useRef, useState } from "react";
 import { isLiked, toggleLike } from "../actions";
@@ -5,7 +8,8 @@ import { getArtistInfo, type ArtistInfo } from "../artist";
 import { Icon } from "../icons";
 import { effectiveMeta, formatDuration, resolveImage, timeAgo, trackDuration } from "../meta";
 import { addToQueue, getAudio, jumpTo, playList, seek } from "../player";
-import { getTrack, navigate, openMenu, updateSettings, useCurrentTrack, useStore } from "../store";
+import { NowPlayingVideo } from "./SongVideo";
+import { get, getTrack, navigate, openMenu, updateSettings, useCurrentTrack, usePlayer, useStore } from "../store";
 import { Cover, IconButton } from "./common";
 import { activeLine, useLyrics } from "./LyricsView";
 import { goToPlaying, nowPlayingDragProps } from "../nav";
@@ -20,6 +24,8 @@ function contextName(contextId: string | null, playlists: { id: string; name: st
   if (contextId === "recent") return "Recently played";
   if (contextId.startsWith("artist:")) return contextId.slice(7);
   if (contextId === "discover") return "Discover Weekly";
+  if (contextId === "mood") return get().mood?.text || "Your mood";
+  if (contextId.startsWith("tape:")) return get().library.mixtapes?.find((m) => m.id === contextId.slice(5))?.name ?? "Mixtape";
   if (contextId.startsWith("mix:")) return `Daily Mix ${String(Number(contextId.slice(4)) + 1).padStart(2, "0")}`;
   if (contextId.startsWith("album:")) return "Album";
   return playlists.find((p) => p.id === contextId)?.name ?? "Now playing";
@@ -141,7 +147,7 @@ function ArtistCard({ name, fallbackImage, title, album }: { name: string; fallb
 }
 
 function NowPlaying() {
-  const player = useStore((s) => s.player);
+  const player = usePlayer();
   const playlists = useStore((s) => s.library.playlists);
   const library = useStore((s) => s.library);
   const artistInfo = useStore((s) => s.settings.artistInfo);
@@ -164,7 +170,24 @@ function NowPlaying() {
   return (
     <div className="np-body">
       <div {...nowPlayingDragProps(track.id)}>
-        <Cover url={m.coverUrl} seed={track.id} size={0} radius={8} className="np-cover" />
+        {showsVideo(track) ? (
+          <NowPlayingVideo t={track} />
+        ) : track.video ? (
+          <div className="np-hidden-video">
+            <span className="press-wrap wide">
+            <Cover url={m.coverUrl} seed={track.id} size={0} radius={8} className="np-cover" />
+            <SongBadge id={track.id} size={30} />
+          </span>
+            <button className="np-video-expand" onClick={() => watchVideo(track, true)} title="Watch the music video" aria-label="Watch the music video">
+              <Icon name="video" size={18} />
+            </button>
+          </div>
+        ) : (
+          <span className="press-wrap wide">
+            <Cover url={m.coverUrl} seed={track.id} size={0} radius={8} className="np-cover" />
+            <SongBadge id={track.id} size={30} />
+          </span>
+        )}
       </div>
       <div className="np-title-row">
         <div className="np-titles">
@@ -304,7 +327,7 @@ function RecentlyPlayed() {
 }
 
 function Queue() {
-  const player = useStore((s) => s.player);
+  const player = usePlayer();
   const tracks = useStore((s) => s.library.tracks);
   const streams = useStore((s) => s.streams);
   const playlists = useStore((s) => s.library.playlists);
@@ -357,7 +380,7 @@ function Queue() {
 
 export function RightPanel() {
   const panel = useStore((s) => s.settings.rightPanel);
-  const player = useStore((s) => s.player);
+  const player = usePlayer();
   const playlists = useStore((s) => s.library.playlists);
   if (panel === "none") return null;
   return (

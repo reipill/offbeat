@@ -99,3 +99,6 @@ export function applyTheme(t: Theme) {
   root.setProperty("--ink", light ? "0,0,0" : "255,255,255");
   document.documentElement.classList.toggle("light-theme", light);
 }
+
+/** Black or white, whichever reads better on a color. */
+export const inkOn = (hex: string) => (luminance(hex) > 0.4 ? "#000" : "#fff");
