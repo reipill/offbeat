@@ -1,7 +1,7 @@
 // Music for recap stories. Plays on its own player (the main queue is paused, then resumed when
 // the recap closes) through an "old tape deck" chain: narrow band, warm saturation, wow and
 // flutter, and a bed of hiss and vinyl-ish crackle. Songs change with a tape-stop / tape-start.
-import { fileUrl } from "./audiofile";
+import { fileUrl, IS_WEBKIT } from "./audiofile";
 import { get } from "./store";
 
 export interface TapeStyle {
@@ -22,6 +22,8 @@ interface Chain {
   ctx: AudioContext;
   el: HTMLAudioElement;
   master: GainNode;
+  /** The top end of the tape, closed for a moment while songs change on macOS and Linux. */
+  lp: BiquadFilterNode;
   noiseGain: GainNode;
 }
 
@@ -119,7 +121,7 @@ function build(style: TapeStyle): Chain | null {
     noiseGain.gain.value = 0;
     noise.connect(noiseHp).connect(noiseGain).connect(ctx.destination);
     noise.start();
-    return { ctx, el, master, noiseGain };
+    return { ctx, el, master, lp, noiseGain };
   } catch {
     return null;
   }
@@ -134,8 +136,23 @@ function rampTo(g: GainNode, v: number, sec: number) {
   g.gain.linearRampToValueAtTime(v, t + sec);
 }
 
-/** Slows the tape like a deck losing power, while fading out. */
+/** Muffles the tape, or clears it up again. */
+function rampTone(c: Chain, hz: number, sec: number) {
+  const f = c.lp.frequency;
+  const t = c.ctx.currentTime;
+  const now = f.value;
+  f.cancelScheduledValues(t);
+  f.setValueAtTime(now, t);
+  f.exponentialRampToValueAtTime(hz, t + sec);
+}
+
+/**
+ * Slows the tape like a deck losing power, while fading out. WebKit (macOS, Linux) stutters when the
+ * speed glides (see SMOOTH_SPEED in player.ts), so there the tape gets muffled instead.
+ */
 function tapeStop(c: Chain, sec: number) {
+  rampTo(c.master, 0, sec);
+  if (IS_WEBKIT) return rampTone(c, 450, sec);
   const start = performance.now();
   const from = c.el.playbackRate;
   const step = () => {
@@ -144,11 +161,13 @@ function tapeStop(c: Chain, sec: number) {
     if (p < 1) requestAnimationFrame(step);
   };
   requestAnimationFrame(step);
-  rampTo(c.master, 0, sec);
 }
 
-/** Brings the tape up to speed from slightly slow, like pressing play on an old deck. */
+/** Brings the tape up to speed from slightly slow, like pressing play on an old deck (WebKit: from muffled to clear). */
 function tapeStart(c: Chain, sec: number, style: TapeStyle) {
+  rampTo(c.master, vol(), sec);
+  rampTo(c.noiseGain, vol() * style.noise * 0.6, sec);
+  if (IS_WEBKIT) return rampTone(c, style.highCut, sec);
   c.el.playbackRate = 0.82;
   const start = performance.now();
   const step = () => {
@@ -157,8 +176,6 @@ function tapeStart(c: Chain, sec: number, style: TapeStyle) {
     if (p < 1) requestAnimationFrame(step);
   };
   requestAnimationFrame(step);
-  rampTo(c.master, vol(), sec);
-  rampTo(c.noiseGain, vol() * style.noise * 0.6, sec);
 }
 
 /** Plays a song for a story (or keeps playing if it's already the one). */

@@ -1,6 +1,6 @@
 [package]
 name = "offbeat"
-version = "0.5.1"
+version = "0.5.2"
 description = "Deeply customizable personal music player"
 edition = "2021"
 

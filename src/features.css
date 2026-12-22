@@ -232,7 +232,9 @@ html.leather .mini::before { content: ""; position: absolute; inset: 0; z-index:
 .mood-blank { position: absolute; inset: 1.6%; display: grid; place-items: center; background: var(--m-b); color: var(--m-paper); }
 .mood-halftone { position: absolute; inset: 0; background: radial-gradient(circle, var(--m-ink) 30%, transparent 34%) 0 0 / 7px 7px; opacity: 0.34; mask-image: linear-gradient(20deg, #000, transparent 58%); -webkit-mask-image: linear-gradient(20deg, #000, transparent 58%); }
 .mood-title { position: absolute; left: 24%; bottom: 15%; width: max-content; max-width: 150%; z-index: 2; transform: rotate(calc(-4deg - var(--jr))); }
-.mood-title span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: clamp(24px, 4.6cqi, 50px); font-weight: 900; font-style: italic; letter-spacing: -0.035em; line-height: 1.04; color: var(--m-ink); background: var(--m-paper); border: 4px solid var(--m-ink); padding: 6px 18px 10px; box-shadow: 7px 7px 0 var(--m-b); max-width: 560px; }
+.mood-title span { display: block; font-size: clamp(24px, 4.6cqi, 50px); font-weight: 900; font-style: italic; letter-spacing: -0.035em; line-height: 1.04; color: var(--m-ink); background: var(--m-paper); border: 4px solid var(--m-ink); padding: 6px 12px 8px 18px; box-shadow: 7px 7px 0 var(--m-b); max-width: 560px; }
+/* The two-line limit sits inside the box: on the box itself, a third line showed in its padding. */
+.mood-title b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: inherit; line-height: 1.12; padding-right: 6px; }
 .mood-artist { position: absolute; left: 32%; bottom: 5%; width: max-content; max-width: 130%; z-index: 3; transform: rotate(-2deg); }
 .mood-artist span { display: block; font-weight: 800; font-size: 17px; background: var(--m-ink); color: var(--m-paper); padding: 5px 14px; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mood-controls { margin-left: auto; display: flex; align-items: center; gap: 16px; padding-right: 12px; }

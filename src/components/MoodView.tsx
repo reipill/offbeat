@@ -378,7 +378,9 @@ function Page({ onAgain }: { onAgain: () => void }) {
             <span className="mood-halftone" />
           </div>
           <div className="mood-title">
-            <span>{m.title}</span>
+            <span>
+              <b>{m.title}</b>
+            </span>
           </div>
           <div className="mood-artist">
             <span>{m.artists.join(", ")}</span>
